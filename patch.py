@@ -920,7 +920,7 @@ def main():
         page,
         '    <meta charset="utf-8" />\n',
         '    <meta charset="utf-8" />\n'
-        '    <meta name="color-scheme" content="light dark" />\n'
+        '    <meta name="color-scheme" content="light" />\n'
         '    <link rel="stylesheet" href="options.css" />\n',
     )
     replace(page, '<input type="checkbox" />', '<input type="checkbox" role="switch" />')
@@ -1065,7 +1065,7 @@ def check_options_page(dist, schema):
         errors.append("dist 缺 options/options.css")
     else:
         css = css_path.read_text(encoding="utf-8")
-        for needle in ("max-width: 600px", "prefers-color-scheme: dark", "[hidden]", "display: none !important"):
+        for needle in ("max-width: 600px", "color-scheme: light;", "[hidden]", "display: none !important"):
             if needle not in css:
                 errors.append(f"options.css 缺 {needle}")
         for banned in ("@import", "url(http", "light-dark(", "color-mix("):

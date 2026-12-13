@@ -1942,7 +1942,7 @@ def toast_gone(page):
 
 
 def options_layout_tests(settings, code, label):
-    """選項頁版面：置中寬 600、375 寬不溢出、淺深色各 1280／375 截圖（先選固定一組並展開進階，拍完還原）。"""
+    """選項頁版面：置中寬 600、375 寬不溢出、淺色 1280／375 截圖；深色系統下仍是淺色（先選固定一組並展開進階，拍完還原）。"""
     settings.set_viewport_size({"width": 1280, "height": 900})
     settings.check('input[name="yinji-open"][value="fixed"]')
     settings.fill("#yinji-fixed-password", "demo-password")
@@ -1957,14 +1957,18 @@ def options_layout_tests(settings, code, label):
     check(f"選項頁 1280 寬：版寬 600、左右置中：{label}介面", abs(box["width"] - 600) <= 0.5 and abs(left - right) <= 1,
           f"寬 {box['width']} 左 {left} 右 {right}")
     overflow = {}
-    for scheme in ("light", "dark"):
-        settings.emulate_media(color_scheme=scheme)
-        for width in (1280, 375):
-            settings.set_viewport_size({"width": width, "height": 900})
-            settle(settings)
-            if width == 375:
-                overflow[scheme] = settings.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
-            settings.screenshot(path=SHOTS / f"3-設定頁-{code}-{scheme}-{width}.png", full_page=True)
+    for width in (1280, 375):
+        settings.set_viewport_size({"width": width, "height": 900})
+        settle(settings)
+        if width == 375:
+            overflow["light"] = settings.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+        settings.screenshot(path=SHOTS / f"3-設定頁-{code}-light-{width}.png", full_page=True)
+    # 模擬深色系統：選項頁背景仍是淺色
+    settings.emulate_media(color_scheme="dark")
+    settle(settings)
+    bg = settings.evaluate("getComputedStyle(document.body).backgroundColor")
+    rgb = [int(v) for v in re.findall(r"\d+", bg)[:3]]
+    check(f"選項頁：深色系統下背景仍是淺色：{label}介面", len(rgb) == 3 and min(rgb) > 200, bg)
     # 最長內容：兩組密碼相同時多一則錯誤提示
     settings.fill("#yinji-owner-password", "demo-password")
     settings.set_viewport_size({"width": 375, "height": 900})
@@ -1978,14 +1982,13 @@ def options_layout_tests(settings, code, label):
           all(scroll <= client for scroll, client in (*overflow.values(), same)), f"{overflow} {same}")
     if code == "en":
         settings.set_viewport_size({"width": 1280, "height": 900})
-        for scheme in ("light", "dark"):
-            settings.emulate_media(color_scheme=scheme)
-            settle(settings)
-            rows = settings.evaluate(CONTRAST_JS)
-            ratios = [(name, need, contrast(fg, bg)) for name, need, fg, bg in rows]
-            bad = [f"{name} {ratio:.2f}<{need}" for name, need, ratio in ratios if ratio < need]
-            check(f"選項頁顏色對比（{scheme}）：文字 >= 4.5、控制項邊框 >= 3", not bad,
-                  "；".join(f"{name} {ratio:.2f}" for name, _, ratio in ratios) if not bad else "；".join(bad))
+        settings.emulate_media(color_scheme="light")
+        settle(settings)
+        rows = settings.evaluate(CONTRAST_JS)
+        ratios = [(name, need, contrast(fg, bg)) for name, need, fg, bg in rows]
+        bad = [f"{name} {ratio:.2f}<{need}" for name, need, ratio in ratios if ratio < need]
+        check("選項頁顏色對比：文字 >= 4.5、控制項邊框 >= 3", not bad,
+              "；".join(f"{name} {ratio:.2f}" for name, _, ratio in ratios) if not bad else "；".join(bad))
     # 還原
     settings.fill("#yinji-owner-password", "")
     settings.fill("#yinji-fixed-password", "")

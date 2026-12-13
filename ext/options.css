@@ -2,12 +2,12 @@
  * 印記 Yinji 選項頁樣式（Yinji 新增，Apache-2.0）。
  * 設計來源：docs/options-redesign.md。--y-* 語意 token 取自 veva-design v1.3.0 tokens.css 的實色材質，
  * 強調色用青碧（珊瑚紅是印章色，不當強調色）。深色避開色相 250°–360°。
- * 相容 Chrome 103：不用新式顏色函式與巢狀 CSS（檢查項見 patch.py check_options_page）；深色用 prefers-color-scheme 覆寫 token。
+ * 相容 Chrome 103：不用新式顏色函式與巢狀 CSS（檢查項見 patch.py check_options_page）。
  * 不載入任何外部資源。
  */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light; /* 選項頁固定淺色，不跟隨系統深色模式 */
   --y-bg: #f0f8f5;
   --y-field: #ffffff;
   --y-text: #1d1d1f;
@@ -30,33 +30,6 @@
   --y-toast-bg: #1d1d1f;
   --y-toast-text: #f0f8f5;
   --y-shadow: rgba(0, 0, 0, 0.25);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --y-bg: #011312;
-    --y-field: #0d312e;
-    --y-text: #ebecec;
-    --y-text-2: #d8dae3;
-    --y-line: #6b827e;
-    --y-hairline: #1f3a37;
-    --y-accent: #7dd8c8;
-    --y-accent-fill: #037263;
-    --y-on-accent: #ffffff;
-    --y-focus: #63d9c7;
-    --y-link: #b6ebe3;
-    --y-hover: #0e1f1e;
-    --y-selected: #0d312e;
-    --y-warn-bg: #4c3211;
-    --y-warn-icon: #ff9f0a;
-    --y-bad-bg: #4a1d1f;
-    --y-bad-icon: #ff8a82;
-    --y-note-bg: #0d312e;
-    --y-note-icon: #7ab4fe;
-    --y-toast-bg: #ebecec;
-    --y-toast-text: #011312;
-    --y-shadow: rgba(0, 0, 0, 0.6);
-  }
 }
 
 /* 一定要有：任何 display 規則都不能蓋掉 hidden（選項頁靠 hidden 切換警語與密碼欄）。 */
