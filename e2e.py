@@ -1225,7 +1225,7 @@ def encrypt_tests(pw, work):
     footer = settings.evaluate("() => [...document.querySelectorAll('.yj-footer a')].map(a => a.href)")
     footer_text = settings.inner_text(".yj-footer").lower()
     check("頁尾贊助連結只有新的 Ko-fi，沒有其他贊助方式與舊帳號",
-          footer == ["https://ko-fi.com/yinjiveva"] and "pay" + "pal" not in footer_text and "ai" + "kenlin" not in footer_text, str(footer))
+          footer == ["https://ko-fi.com/vevadev"] and "pay" + "pal" not in footer_text and "ai" + "kenlin" not in footer_text, str(footer))
     check("開啟密碼三選一，預設不設", settings.locator('input[name="yinji-open"]').count() == 3
           and settings.is_checked('input[name="yinji-open"][value="none"]')
           and not settings.is_visible("#yinji-fixed-password") and not settings.is_visible("#yinji-warn-prompt")

@@ -12,7 +12,7 @@
 >
 > 印記免費、沒有廣告，原始碼全部公開。如果它幫你省下了時間，而你也願意贊助，對我們是很大的鼓勵。贊助完全自由，不贊助也能使用全部功能。謝謝你。
 >
-> **[☕ 在 Ko-fi 請我們喝杯咖啡](https://ko-fi.com/yinjiveva)**
+> **[☕ 在 Ko-fi 請我們喝杯咖啡](https://ko-fi.com/vevadev)**
 
 ![印記的檢視器：一份虛構的報價單，已蓋上示範公司章與簽名](assets/store/screenshot-zh-TW-1.png)
 
@@ -187,4 +187,4 @@ node 映像要換版時：`podman pull docker.io/library/node:26-bookworm` 後 `
 
 印記由 VEVA DEV 開發與維護，免費提供。如果它對你的工作有幫助，而你也願意贊助，對我們是很大的鼓勵，也讓我們更有動力繼續改進。贊助完全自由，不贊助也能使用全部功能；回報問題、分享給需要的人，同樣是很大的幫助。
 
-**[☕ 在 Ko-fi 請我們喝杯咖啡](https://ko-fi.com/yinjiveva)**
+**[☕ 在 Ko-fi 請我們喝杯咖啡](https://ko-fi.com/vevadev)**

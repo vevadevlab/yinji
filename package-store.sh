@@ -34,7 +34,7 @@ with zipfile.ZipFile(tmp) as archive:
         sys.exit("zip 內的 manifest 仍有 key")
 # 舊組織代號與舊署名不得出現在 zip 內（字串串接避免本檔自己命中）。
 with zipfile.ZipFile(tmp) as archive:
-    for old in ("yinji" + "-veva", "Yinji" + " Veva"):
+    for old in ("yinji" + "-veva", "Yinji" + " Veva", "yinji" + "veva"):
         hits = [n for n in archive.namelist() if old.encode() in archive.read(n)]
         if hits:
             tmp.unlink()

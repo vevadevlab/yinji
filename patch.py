@@ -964,7 +964,7 @@ def main():
         page,
         '<script src="options.js"></script>',
         '<footer class="yj-footer"><span data-i18n="aboutLine"></span>\n'
-        '      <a href="https://ko-fi.com/yinjiveva" target="_blank" rel="noopener noreferrer">Ko-fi</a></footer>\n'
+        '      <a href="https://ko-fi.com/vevadev" target="_blank" rel="noopener noreferrer">Ko-fi</a></footer>\n'
         "    </main>\n"
         '    <p id="yinji-save-status" class="yj-toast" role="status" aria-live="polite"></p>\n'
         '    <script src="i18n.js"></script>\n    <script src="options.js"></script>\n'
@@ -1054,9 +1054,9 @@ def check_options_page(dist, schema):
     for banned in ("min-width: 400px", "<style", 'style="'):
         if banned in html:
             errors.append(f"options.html 不得含 {banned}")
-    if re.search(r"(?:src|href)=\"https?://", html.replace("https://ko-fi.com/yinjiveva", "")):
+    if re.search(r"(?:src|href)=\"https?://", html.replace("https://ko-fi.com/vevadev", "")):
         errors.append("options.html 含外部 http(s) 資源")
-    if "https://ko-fi.com/yinjiveva" not in html:
+    if "https://ko-fi.com/vevadev" not in html:
         errors.append("options.html 缺 Ko-fi 贊助連結")
     for banned_donate in ("pay" + "pal", "ai" + "kenlin"):
         if banned_donate in html.lower():
@@ -1117,7 +1117,7 @@ def check_dist(dist):
     if not modifications.is_file() or "https://github.com/vevadevlab/yinji" not in modifications.read_text(encoding="utf-8"):
         errors.append("dist 缺 NOTICE-MODIFICATIONS.txt 或沒有原始碼網址（Apache-2.0 第 4(b) 條修改聲明）")
     # 舊組織代號與舊署名不得出現在任何文字檔（字串串接避免本檔自己命中）。
-    for old in ("yinji" + "-veva", "Yinji" + " Veva"):
+    for old in ("yinji" + "-veva", "Yinji" + " Veva", "yinji" + "veva"):
         for path in sorted(dist.rglob("*")):
             if path.is_file() and old.encode() in path.read_bytes():
                 errors.append(f"dist 含舊名稱 {old}：{path.relative_to(dist)}")

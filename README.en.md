@@ -12,7 +12,7 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 >
 > Yinji is free, has no ads, and all of its source is public. If it has saved you time and you would like to chip in, it would mean a great deal to us. It is entirely optional, and every feature works the same either way. Thank you.
 >
-> **[☕ Buy us a coffee on Ko-fi](https://ko-fi.com/yinjiveva)**
+> **[☕ Buy us a coffee on Ko-fi](https://ko-fi.com/vevadev)**
 
 ![The Yinji viewer showing a fictitious quotation with a sample company seal and a signature](assets/store/screenshot-en-1.png)
 
@@ -133,4 +133,4 @@ Yinji's own additions and modifications: Copyright 2026 VEVA DEV, Apache License
 
 Yinji is built and maintained by VEVA DEV and offered for free. If it helps your work and you would like to support it, it would mean a great deal to us and keeps us motivated to improve it. It is entirely optional and every feature works the same either way. Reporting a problem or telling someone who could use it helps just as much.
 
-**[☕ Buy us a coffee on Ko-fi](https://ko-fi.com/yinjiveva)**
+**[☕ Buy us a coffee on Ko-fi](https://ko-fi.com/vevadev)**
