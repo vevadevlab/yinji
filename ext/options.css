@@ -1,0 +1,543 @@
+/*
+ * 印記 Yinji 選項頁樣式（Yinji 新增，Apache-2.0）。
+ * 設計來源：docs/options-redesign.md。--y-* 語意 token 取自 veva-design v1.3.0 tokens.css 的實色材質，
+ * 強調色用青碧（珊瑚紅是印章色，不當強調色）。深色避開色相 250°–360°。
+ * 相容 Chrome 103：不用新式顏色函式與巢狀 CSS（檢查項見 patch.py check_options_page）；深色用 prefers-color-scheme 覆寫 token。
+ * 不載入任何外部資源。
+ */
+
+:root {
+  color-scheme: light dark;
+  --y-bg: #f0f8f5;
+  --y-field: #ffffff;
+  --y-text: #1d1d1f;
+  --y-text-2: #3f4045;
+  --y-line: #7d8986; /* 控制項邊框，對頁底 >= 3:1 */
+  --y-hairline: #c3d3ce; /* 純分隔線（頁尾上方），非控制項 */
+  --y-accent: #008b80; /* 只用在非文字（勾選、箭頭）；文字用 --y-link */
+  --y-accent-fill: #037263; /* 主要按鈕、開關開啟，白字 */
+  --y-on-accent: #ffffff;
+  --y-focus: #00483f;
+  --y-link: #003e37;
+  --y-hover: #e3efeb;
+  --y-selected: #d4e8e3;
+  --y-warn-bg: #fce6c9;
+  --y-warn-icon: #873f00;
+  --y-bad-bg: #fbe3e1;
+  --y-bad-icon: #a80016;
+  --y-note-bg: #e6efec;
+  --y-note-icon: #0156a9;
+  --y-toast-bg: #1d1d1f;
+  --y-toast-text: #f0f8f5;
+  --y-shadow: rgba(0, 0, 0, 0.25);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --y-bg: #011312;
+    --y-field: #0d312e;
+    --y-text: #ebecec;
+    --y-text-2: #d8dae3;
+    --y-line: #6b827e;
+    --y-hairline: #1f3a37;
+    --y-accent: #7dd8c8;
+    --y-accent-fill: #037263;
+    --y-on-accent: #ffffff;
+    --y-focus: #63d9c7;
+    --y-link: #b6ebe3;
+    --y-hover: #0e1f1e;
+    --y-selected: #0d312e;
+    --y-warn-bg: #4c3211;
+    --y-warn-icon: #ff9f0a;
+    --y-bad-bg: #4a1d1f;
+    --y-bad-icon: #ff8a82;
+    --y-note-bg: #0d312e;
+    --y-note-icon: #7ab4fe;
+    --y-toast-bg: #ebecec;
+    --y-toast-text: #011312;
+    --y-shadow: rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* 一定要有：任何 display 規則都不能蓋掉 hidden（選項頁靠 hidden 切換警語與密碼欄）。 */
+[hidden] {
+  display: none !important;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--y-bg);
+}
+
+body {
+  margin: 0;
+  background: var(--y-bg);
+  color: var(--y-text);
+  font: 15px/24px system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+:lang(zh) body {
+  font-family: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+
+:lang(ja) body {
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
+}
+
+/* 版面：600 為含內距的外框寬（內容 552），置中。 */
+.yj-page {
+  width: 100%;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+.yj-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 40px;
+}
+
+.yj-logo {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.yj-sub,
+.yj-help {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--y-text-2);
+}
+
+.yj-help {
+  margin-top: 8px;
+}
+
+:lang(ja) h1,
+:lang(ja) h2,
+:lang(ja) label span {
+  word-break: auto-phrase;
+}
+
+.yj-section {
+  margin: 0 0 40px;
+}
+
+/* 資料夾 */
+.yj-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.yj-folder-name {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+}
+
+#pdfstamp-folder {
+  overflow-wrap: anywhere;
+}
+
+.yj-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.yj-reset {
+  margin-top: 16px;
+}
+
+/* 按鈕：主要只有「選擇資料夾」，其餘次要 */
+button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--y-line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--y-text);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms;
+}
+
+button:hover {
+  background: var(--y-hover);
+}
+
+#pdfstamp-choose {
+  border-color: var(--y-accent-fill);
+  background: var(--y-accent-fill);
+  color: var(--y-on-accent);
+}
+
+#pdfstamp-choose:hover {
+  background: var(--y-accent-fill);
+  filter: brightness(1.12);
+}
+
+:focus-visible {
+  outline: 2px solid var(--y-focus);
+  outline-offset: 2px;
+}
+
+/* 文字、密碼欄 */
+.yj-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 0 0;
+}
+
+input[type="password"] {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--y-line);
+  border-radius: 10px;
+  background: var(--y-field);
+  color: var(--y-text);
+  font: inherit;
+  transition: border-color 150ms;
+}
+
+/* 開啟密碼：原生 radio，整列可點 */
+.yj-group {
+  margin: 20px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.yj-group legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.yj-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin: 0 -12px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 150ms;
+}
+
+.yj-choice:hover {
+  background: var(--y-hover);
+}
+
+.yj-choice:has(input:checked) {
+  background: var(--y-selected);
+}
+
+.yj-choice input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--y-accent-fill);
+}
+
+/* 提示塊：左側圖示（用 ::before，不插入文字節點） */
+.yj-note {
+  position: relative;
+  margin: 8px 0 0;
+  padding: 12px 14px 12px 46px;
+  border-radius: 10px;
+  background: var(--y-note-bg);
+  color: var(--y-text);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.yj-note::before {
+  position: absolute;
+  top: 13px;
+  left: 14px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--y-note-icon);
+  color: var(--y-note-bg);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 700;
+  text-align: center;
+  content: "i";
+}
+
+.yj-note--warn {
+  background: var(--y-warn-bg);
+}
+
+.yj-note--warn::before {
+  background: var(--y-warn-icon);
+  color: var(--y-warn-bg);
+  content: "!";
+}
+
+.yj-note--bad {
+  background: var(--y-bad-bg);
+}
+
+.yj-note--bad::before {
+  background: var(--y-bad-icon);
+  color: var(--y-bad-bg);
+  content: "\2715";
+  font-size: 11px;
+}
+
+.yj-indent {
+  margin-left: 30px;
+}
+
+/* 檢視器偏好：上游產生的列 */
+.settings-row {
+  margin: 0;
+}
+
+#settings-boxes label,
+#settings-advanced label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 48px;
+  margin: 0 -12px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  transition: background-color 150ms;
+}
+
+#settings-boxes label:hover,
+#settings-advanced label:hover {
+  background: var(--y-hover);
+}
+
+#settings-boxes label > span,
+#settings-advanced label > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+select {
+  flex: none;
+  width: 240px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 32px 0 12px;
+  border: 1px solid var(--y-line);
+  border-radius: 10px;
+  background-color: var(--y-field);
+  background-image: linear-gradient(45deg, transparent 50%, var(--y-text-2) 50%),
+    linear-gradient(135deg, var(--y-text-2) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 15px, calc(100% - 13px) 15px;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--y-text);
+  font: inherit;
+  font-size: 14px;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  transition: border-color 150ms;
+}
+
+select option {
+  background: var(--y-field);
+  color: var(--y-text);
+}
+
+/* 開關：上游 checkbox 加 role="switch"；狀態除了顏色，還有圓鈕位置 */
+.checkbox label {
+  flex-direction: row-reverse;
+  cursor: pointer;
+}
+
+.checkbox input[type="checkbox"] {
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid var(--y-line);
+  border-radius: 999px;
+  background-color: var(--y-field);
+  background-image: radial-gradient(circle at center, var(--y-line) 0, var(--y-line) 8px, transparent 8.5px);
+  background-size: 22px 22px;
+  background-position: 0 center;
+  background-repeat: no-repeat;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms, background-position 150ms;
+}
+
+.checkbox input[type="checkbox"]:checked {
+  border-color: var(--y-accent-fill);
+  background-color: var(--y-accent-fill);
+  background-image: radial-gradient(circle at center, #ffffff 0, #ffffff 9px, transparent 9.5px);
+  background-position: 100% center;
+}
+
+/* 進階：收合 */
+.yj-advanced {
+  margin-top: 8px;
+}
+
+.yj-advanced summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin: 0 -12px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 150ms;
+}
+
+.yj-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.yj-advanced summary:hover {
+  background: var(--y-hover);
+}
+
+.yj-advanced summary::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 2px;
+  border-right: 2px solid var(--y-text-2);
+  border-bottom: 2px solid var(--y-text-2);
+  transform: rotate(-45deg);
+  transition: transform 150ms;
+  content: "";
+}
+
+.yj-advanced[open] summary::before {
+  transform: rotate(45deg);
+}
+
+/* 頁尾 */
+.yj-footer {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--y-hairline);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--y-text-2);
+}
+
+.yj-footer a {
+  color: var(--y-link);
+}
+
+/* 「已儲存」提示 */
+.yj-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  margin: 0;
+  padding: 8px 20px;
+  border-radius: 999px;
+  background: var(--y-toast-bg);
+  color: var(--y-toast-text);
+  font-size: 14px;
+  line-height: 22px;
+  box-shadow: 0 4px 16px var(--y-shadow);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 150ms, visibility 0s 150ms;
+}
+
+.yj-toast.is-on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 150ms;
+}
+
+@media (max-width: 480px) {
+  .yj-page {
+    padding: 32px 20px 56px;
+  }
+
+  #settings-boxes label,
+  #settings-advanced label {
+    flex-wrap: wrap;
+  }
+
+  #settings-boxes .checkbox label,
+  #settings-advanced .checkbox label {
+    flex-wrap: nowrap;
+  }
+
+  #settings-boxes label > span,
+  #settings-advanced label > span {
+    flex-basis: 100%;
+  }
+
+  #settings-boxes .checkbox label > span,
+  #settings-advanced .checkbox label > span {
+    flex-basis: 0;
+  }
+
+  select {
+    width: 100%;
+  }
+}
+
+@media (forced-colors: active) {
+  .checkbox input[type="checkbox"] {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

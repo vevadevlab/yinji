@@ -1,0 +1,69 @@
+THIRD-PARTY NOTICES — Yinji (印記)
+
+Yinji is a derivative of Mozilla PDF.js and bundles the third-party components below.
+Paths are relative to the extension root (the dist folder / the unpacked extension);
+in the source repository the files under licenses/ live in vendor/licenses/.
+Complete license texts are in the files named; nothing here replaces them.
+Compiled from the build result of 2026-12-11 (./build.sh) and the license files shipped with each component.
+
+======================================================================
+1. PDF.js 6.5.438 — Apache License 2.0
+   Copyright Mozilla Foundation and PDF.js contributors
+   https://github.com/mozilla/pdf.js
+   License text: LICENSE (extension root)
+   Yinji's changes to PDF.js (stamp/signature, encrypted save, options page, icons, privacy hardening)
+   are made available under the same license.
+   Yinji's own additions and modifications: Copyright 2026 VEVA DEV, licensed under Apache-2.0 (LICENSE, NOTICE).
+   The PDF.js and third-party notices in this file are unchanged. PDF.js's embedded-JavaScript sandbox
+   (QuickJS) is not shipped: PDF JavaScript is disabled in Yinji.
+
+   JavaScript libraries compiled into content/build/*.mjs and content/web/viewer.mjs:
+   - core-js 3.51.0 — MIT. Copyright (c) 2013-2025 Denis Pushkarev, 2025-2026 CoreJS Company.
+     License text: licenses/LICENSE-core-js-MIT.txt
+   - @fluent/bundle 0.19.1, @fluent/dom 0.10.2, cached-iterable 0.3.0 — Apache-2.0. Copyright Mozilla.
+     License text: LICENSE (Apache-2.0, same text as above)
+
+   Data and binaries shipped with PDF.js:
+   - content/web/wasm/jbig2.wasm — JBIG2 decoder from PDFium (BSD-3-Clause and Apache-2.0).
+     License texts: content/web/wasm/LICENSE_JBIG2, content/web/wasm/LICENSE_PDFJS_JBIG2
+   - content/web/wasm/openjpeg.wasm — OpenJPEG (BSD-2-Clause).
+     License texts: content/web/wasm/LICENSE_OPENJPEG, content/web/wasm/LICENSE_PDFJS_OPENJPEG
+   - content/web/wasm/qcms_bg.wasm — qcms (MIT). Copyright Mozilla Corporation, Marti Maria.
+     License texts: content/web/wasm/LICENSE_QCMS, content/web/wasm/LICENSE_PDFJS_QCMS
+   - content/web/standard_fonts/Foxit*.pfb — Foxit fonts via PDFium (BSD-3-Clause).
+     License text: content/web/standard_fonts/LICENSE_FOXIT
+   - content/web/standard_fonts/LiberationSans-*.ttf — Liberation fonts (Liberation Font License).
+     License text: content/web/standard_fonts/LICENSE_LIBERATION
+   - content/web/cmaps/*.bcmap — Adobe CMap resources (BSD-3-Clause). Copyright Adobe Systems Incorporated.
+     License text: content/web/cmaps/LICENSE
+   - content/web/iccs/CGATS001Compat-v2-micro.icc — ICC profile (CC0 1.0).
+     License text: content/web/iccs/LICENSE
+   - content/web/locale/*/viewer.ftl and the SVG images that carry a Mozilla Public License header — Mozilla Public License 2.0.
+     License text: licenses/LICENSE-MPL-2.0.txt; source: https://github.com/mozilla/pdf.js
+
+======================================================================
+2. qpdf 12.4.3 (compiled to WebAssembly: content/web/qpdf.wasm, qpdf.js) — Apache License 2.0
+   Copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger
+   https://github.com/qpdf/qpdf
+   License text: licenses/LICENSE-qpdf-Apache-2.0.txt
+   qpdf's own notice, including the code it embeds (Rijndael: public domain, Philip J. Erdelsky;
+   SHA-2 from sphlib 3.0: MIT-style, Copyright (c) 2007-2011 Projet RNRT SAPHIR): licenses/NOTICE-qpdf-upstream.md
+   Built by qpdf-build/ from the signed source tarball (sha256 pinned); see qpdf-build/README.md.
+
+   Compiled into qpdf.wasm together with qpdf:
+   - zlib 1.4 — zlib License. Copyright (C) 1995-2026 Jean-loup Gailly and Mark Adler.
+     License text: licenses/LICENSE-zlib.txt
+   - libjpeg-turbo 3.2.1 — BSD-3-Clause, IJG License and zlib License. Copyright The libjpeg-turbo Project, IJG.
+     License texts: licenses/LICENSE-libjpeg-turbo.md, licenses/README-ijg-libjpeg.txt
+   - Emscripten 7.0.4 runtime and JavaScript glue (qpdf.js) — MIT (dual-licensed with the University of Illinois/NCSA license).
+     Copyright (c) 2010-2014 Emscripten authors.
+     License text: licenses/LICENSE-emscripten-MIT-NCSA.txt
+   - musl libc (as shipped with Emscripten) — MIT. Copyright (c) 2005-2020 Rich Felker, et al.
+     License text: licenses/LICENSE-musl-MIT.txt
+   - LLVM libc++, libc++abi, libunwind, compiler-rt (as shipped with Emscripten) — Apache License 2.0 with LLVM Exceptions.
+     License texts: licenses/LICENSE-libcxx-Apache-2.0-LLVM.txt, licenses/LICENSE-libcxxabi-Apache-2.0-LLVM.txt,
+                    licenses/LICENSE-libunwind-Apache-2.0-LLVM.txt, licenses/LICENSE-compiler-rt-Apache-2.0-LLVM.txt
+   - dlmalloc (public domain, Doug Lea) and emmalloc (MIT, Emscripten authors), part of the Emscripten system library.
+
+======================================================================
+Not bundled: Yinji does not include any analytics, telemetry or remote code.

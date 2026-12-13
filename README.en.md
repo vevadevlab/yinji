@@ -1,0 +1,136 @@
+<p align="center"><img src="assets/icons/icon128.png" width="96" height="96" alt="Yinji icon"></p>
+
+<h1 align="center">Yinji</h1>
+
+<p align="center"><strong>Stamp and sign PDFs. Save them encrypted. All on your own computer.</strong></p>
+
+<p align="center"><a href="README.md">繁體中文</a> · English · <a href="https://yinji.veva.dev/">Website</a> · <a href="https://yinji.veva.dev/privacy">Privacy Policy</a></p>
+
+Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as Chrome, Edge and Helium. Open a PDF in the browser, put your company seal or signature on it, and save it straight back to the original file. When the file is going to someone else, "Save encrypted" gives you an AES-256 encrypted copy that can be printed but not copied or edited. No printing, stamping and scanning, and no uploading the file to a website. Free and open source (Apache-2.0).
+
+> ### 💛 Support Yinji
+>
+> Yinji is free, has no ads, and all of its source is public. If it has saved you time and you would like to chip in, it would mean a great deal to us. It is entirely optional, and every feature works the same either way. Thank you.
+>
+> **[☕ Buy us a coffee on Ko-fi](https://ko-fi.com/yinjiveva)**
+
+![The Yinji viewer showing a fictitious quotation with a sample company seal and a signature](assets/store/screenshot-en-1.png)
+
+## Three steps
+
+| 1. Stamp | 2. Save encrypted | 3. Recipients can view and print |
+|---|---|---|
+| ![The Image tab of the add-signature window, adding a sample company seal](assets/store/screenshot-en-2.png) | ![The open-password dialog shown when "ask every time" is selected](assets/store/screenshot-en-4.png) | ![Document Properties of the encrypted file: encrypted, only printing allowed](assets/store/screenshot-en-5.png) |
+| Open a PDF in your browser, add a seal or signature, then drag it into place and resize it. | Choose "Save encrypted". The stamp is flattened into the page and becomes part of its content, and the file is saved with AES-256 encryption and `-Yinji` added to its name. | The new file can be printed, while PDF readers block copying and editing. "Document Properties" shows the encryption and each permission. |
+
+## Why Yinji
+
+**Your files stay on your computer.** Stamping, flattening and encryption all run locally, and your PDFs are never uploaded. No account, no telemetry, no ads; the extension connects to no server of ours or of any third party, and a PDF on the web is downloaded only from the site that hosts it. A contract or a quotation does not have to go to an online tool just to get a stamp on it.
+
+**Stamps are flattened into the page when you save encrypted.** With "Save encrypted", the stamp is flattened into the page and becomes part of the page content, no longer an object that can be moved or deleted. A normal save back to the original (⌘S / Ctrl+S) does not flatten; the stamp stays an annotation object in the PDF.
+
+**Verified before it is written.** After encrypting, Yinji reads the result back and checks the encryption method, the permissions, the page count and the passwords against your settings. The file is written only if every check passes.
+
+**Your original is not lost when something fails.** If saving or encrypting fails part-way, Yinji writes the previous content back. If you picked a different file name, the empty file is deleted. If either of those cannot be done, Yinji tells you which file is affected.
+
+**You can see the result.** Open any PDF and "Document Properties" shows whether it is encrypted, whether it needs an open password, its permissions, and whether it carries a digital signature.
+
+**Open source that you can rebuild.** The viewer is Mozilla's open-source PDF.js and the encryption engine is the open-source qpdf. Both source versions are pinned and checked at build time, and the build then verifies the permission list, the absence of telemetry, and that JavaScript embedded in PDFs is switched off.
+
+| The usual way | With Yinji |
+|---|---|
+| Print, stamp, scan, then send | Stamp in the browser and save back to the original file |
+| Upload the file to an online stamping or encryption site | Everything runs locally; the file passes through no server |
+| The recipient can still move the stamp or change the content | With "Save encrypted", the stamp is flattened and the copy is encrypted, print-only |
+| Not sure what the encryption actually locked | "Document Properties" lists encryption, open password and permissions |
+
+## Features
+
+- **Three ways to sign**: type it, draw it, or use an image as a seal. Image seals keep their original colors and transparency and can be moved and resized; typed and drawn signatures are black. Save the ones you use often and pick them again next time.
+- **Save back to the original**: for a local PDF, ⌘S / Ctrl+S saves back to the original once you pick it in the system save dialog and confirm replacing it, and warns you if you saved somewhere else and the original is unchanged.
+- **Encrypted save**: AES-256, printable, no copying or editing, stamps flattened, `-Yinji` added to the file name. The original is left alone unless you pick it in the save dialog and confirm replacing it.
+- **Open password, three choices**: none (default; recipients just open the file), ask every time you save, or one fixed password.
+- **Owner password (optional)**: used to lift the restrictions later. If you leave it empty, a random one is used each time and not kept.
+- **Web and local PDFs**: both open in the same viewer.
+- **Three interface languages**: Traditional Chinese, English and Japanese, following your browser's interface language.
+- **Light and dark**: the options page follows your system; the viewer is dark by default and can be set to light or to follow the system in the options.
+
+### Please note
+
+Yinji is clear about what it does and does not do:
+
+- Permission locking is not secrecy. Without an open password (the default), anyone who has the file can open it. Set an open password if it must stay private.
+- The copy and edit restrictions depend on PDF readers honoring them. Mainstream readers do, but this is not DRM.
+- A password you type at save time is not stored. If you forget it, that file cannot be opened.
+- Without an owner password, the restrictions on that encrypted file can never be lifted later; keep your unencrypted stamped original.
+- "Document Properties" only shows whether a digital signature is present; it does not check validity. A Yinji stamp is an image or handwriting, not a digital signature.
+
+## Install
+
+**Chrome Web Store: listing in preparation. Yinji cannot be installed from the store yet.** The install link will appear here once it is listed.
+
+<!-- Store link placeholder: after the listing is live, replace the line above with
+**[Install from the Chrome Web Store](STORE_URL)**
+Do not add any store link before then. -->
+
+To try it now, build it from source and load it (needs Linux or an environment with podman):
+
+1. Get the source and run `./build.sh`. It produces `dist/`.
+2. Open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and select `dist/`.
+3. In Yinji's details, turn on "Allow access to file URLs" (needed for local PDFs).
+
+Requires a Chromium-based browser, version 103 or later.
+
+## Using it
+
+Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or the download button) → pick the original file in the save dialog and confirm replacing it. To hand someone an encrypted copy, use "Save encrypted" in the toolbar.
+
+- To confirm the encryption worked, open the output file and choose "Document Properties" from the Tools menu.
+- The browser does not tell an extension where a local file lives. The first time you save back a PDF from a given folder, the save dialog opens in your default save folder (the desktop if none is set) and you pick the original's folder yourself. After writing, Yinji re-reads the original to confirm it changed; if it did not, you are told and the tab still counts as unsaved. Once a save-back is confirmed, ⌘S for other PDFs in that folder opens the dialog there.
+- The browser empties the file at the moment you confirm replacing it. If something fails afterwards, Yinji writes the previous content back. Keep the tab open until saving finishes.
+- Options page (right-click the extension icon): default save folder, open-password mode, owner password, and PDF viewer preferences.
+
+## Privacy and permissions
+
+- Yinji collects and sends no data. No account, no telemetry, no ads, no remote code. The telemetry module of upstream PDF.js has been removed.
+- JavaScript embedded in PDFs is always off and cannot be turned on; the sandbox that would run it is not shipped.
+- A fixed open password and an owner password (both optional) are stored as plain text in this browser's local storage, readable only by the extension's own pages, and are not synced to other devices.
+- Only four permissions are requested. The build checks the list and fails if anything else appears:
+
+| Permission | Purpose |
+|---|---|
+| `declarativeNetRequestWithHostAccess` | Redirects PDF URLs to Yinji's viewer, and restores the original Referer when the viewer fetches that same PDF |
+| `webRequest` | Reads the Referer of navigations so PDFs that require it can be fetched; this permission itself never blocks or modifies requests |
+| `webNavigation` | Detects navigations to PDFs and navigation errors |
+| `storage` | Keeps your stamps and signatures, preferences and the optional passwords on your device |
+
+Host access covers http, https and file, because a PDF can be on any website or on your disk and the domains cannot be listed in advance. See the [Privacy Policy](https://yinji.veva.dev/privacy) for the full text.
+
+## How encrypted save works
+
+(If set to ask every time, the open password is asked first) → save dialog (file name `<original>-Yinji.pdf`) → PDF.js produces the document → qpdf flattens the stamps and applies AES-256 (R6) encryption, allowing only printing and accessibility reading → read-back verification (R6 / AESv3, permission bits, page count, opens with the open password or an empty password and not by way of the owner password; with an open password set, also that it does not open without one) → written only if everything passes. All of it runs locally.
+
+- Passwords are NFKC-normalized. The open password may not equal the owner password, because that would void the restrictions.
+- The password dialog always comes before the save dialog, so the original is never left emptied while a dialog is waiting.
+- The engine is qpdf 12.4.3 compiled to WebAssembly from pinned, signature-verified sources (`qpdf-build/`). Each call runs in a fresh Worker with a timeout, and the Worker silences the console because qpdf error messages echo arguments that include passwords.
+- Failure messages carry a stage code and a short reason, for example `E4 exit-2-no-output`. They contain no passwords, file names or exception text. The full code table is in the [Chinese README](README.md).
+
+## Building and testing
+
+`./build.sh` fetches PDF.js v6.5.438 at a pinned commit, applies `patch.py`, builds inside a digest-pinned container, adds the qpdf engine after comparing it with `qpdf-build/EXPECTED.sha256`, and replaces `dist/` only if `patch.py --check-dist` passes. End-to-end tests are in `e2e.py` (Playwright); `check_encrypted.py` inspects the encrypted files the tests produce. Detailed build, upgrade and test instructions, and the list of known limitations, are in the [Chinese README](README.md).
+
+## Issues and feedback
+
+Found a problem or have an idea? Open an issue at [Issues](https://github.com/vevadevlab/yinji/issues) or write to yinji@veva.dev.
+
+When reporting a failed save or encryption, include the code from the message (for example `E4 exit-2-no-output`) and your browser and operating system versions. The code contains no passwords, file names or document content, so it is safe to post. Please do not attach PDFs with confidential content.
+
+## License
+
+Yinji's own additions and modifications: Copyright 2026 VEVA DEV, Apache License 2.0 (`LICENSE`, `NOTICE`). Changes made to upstream PDF.js are described in `NOTICE-MODIFICATIONS.txt`. PDF.js (Apache-2.0), qpdf (Apache-2.0), the compiler toolchain and other third-party components keep their own licenses; the full list is in `THIRD_PARTY_NOTICES` and the license texts are in `vendor/licenses/`.
+
+## 💛 Thank you for using Yinji
+
+Yinji is built and maintained by VEVA DEV and offered for free. If it helps your work and you would like to support it, it would mean a great deal to us and keeps us motivated to improve it. It is entirely optional and every feature works the same either way. Reporting a problem or telling someone who could use it helps just as much.
+
+**[☕ Buy us a coffee on Ko-fi](https://ko-fi.com/yinjiveva)**

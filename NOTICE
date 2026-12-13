@@ -1,0 +1,9 @@
+Yinji (印記)
+Copyright 2026 VEVA DEV
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). This applies to Yinji's own
+additions and modifications.
+
+Yinji is a derivative of Mozilla PDF.js (Apache License 2.0, https://github.com/mozilla/pdf.js),
+and bundles other third-party components under their own licenses; see THIRD_PARTY_NOTICES.
+Source code location and the list of PDF.js files Yinji modified: NOTICE-MODIFICATIONS.txt.

@@ -1,0 +1,4 @@
+# 原始碼 tarball 的 SHA-256（fetch.sh 下載後逐一比對；2026-12-11 另以 gpg 驗過簽章，見 README.md）
+c65364f01a47bdbbe3347288fcb47974138192b780827ef815fc677429733563  qpdf-12.4.3.tar.gz
+02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  zlib-1.4.tar.gz
+c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f  libjpeg-turbo-3.2.1.tar.gz

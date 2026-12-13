@@ -1,0 +1,7 @@
+# qpdf 12.4.3 → WebAssembly（emscripten）。基底映像釘 digest（emscripten/emsdk 7.0.4，2026-12-08）。
+# 建置期間不連網：原始碼 tarball 由 fetch.sh 在容器外下載並驗過 sha256／簽章，再 COPY 進來。
+FROM docker.io/emscripten/emsdk@sha256:b464d7ebaa6bd9998343abb6d79151d7c4ad3ed652113dccb3d4bd33fe2b8f8d
+WORKDIR /build
+COPY src/ /build/src/
+COPY SOURCES.sha256 build-inner.sh pre.js post.js /build/
+RUN bash /build/build-inner.sh

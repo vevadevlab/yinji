@@ -1,0 +1,47 @@
+Yinji (印記) — Source code and modifications
+
+This file is part of the Yinji extension package. It states where the source code is and which files of
+Mozilla PDF.js Yinji modified (Apache License 2.0, section 4(b)).
+
+1. Source code
+   The complete source of this extension (patch script, added files, build scripts, license files) is at:
+   https://github.com/vevadevlab/yinji
+
+2. What Yinji is built from
+   Yinji is a derivative of Mozilla PDF.js v6.5.438 (commit 0a4153349dc473ba950fc17941c5ca7eda43c1de),
+   https://github.com/mozilla/pdf.js, licensed under the Apache License 2.0.
+   Yinji's own additions and modifications: Copyright 2026 VEVA DEV, Apache License 2.0 (LICENSE, NOTICE).
+   Other bundled components and their licenses: THIRD_PARTY_NOTICES and the licenses/ folder.
+
+3. Files of PDF.js that Yinji modified (done by patch.py in the source repository)
+   Apache License 2.0 files:
+   - src/display/editor/stamp.js, src/display/editor/tools.js
+   - web/app.js, web/app_options.js, web/chromecom.js, web/signature_manager.js
+     (these are built into content/web/viewer.mjs and content/build/*.mjs of this package;
+     the modification statement for those built files is this list)
+   - web/viewer.html, web/viewer.css, web/viewer-snippet-chrome-overlays.html
+   - external/chromium/prefs.mjs
+   - extensions/chromium/manifest.json, contentscript.js, pdfHandler.js, background.js
+     (telemetry.js removed; pdfstamp_background.js added), options/options.html, options/options.js
+   - extension icons (icon16.png, icon48.png, icon128.png) replaced
+   Mozilla Public License 2.0 files:
+   - web/locale/en-US/viewer.ftl, web/locale/zh-TW/viewer.ftl, web/locale/zh-CN/viewer.ftl,
+     web/locale/ja/viewer.ftl — Yinji appended the strings of the "Allow access to file URLs" dialog.
+     The source of these files (as modified) is in the repository above, in l10n files patched by patch.py.
+   Removed: PDF.js telemetry, the "alarms" and "tabs" permissions, the embedded-JavaScript sandbox (QuickJS).
+
+4. Files added by Yinji (Apache License 2.0)
+   pdfstamp_signature.js, pdfstamp_save.js, pdfstamp_encrypt.js, pdfstamp_security.js, yinji_name.js,
+   handle_db.js, pdfstamp_background.js, options page files (options.css, pdfstamp.js, i18n.js, status.js), _locales/*,
+   images/pdfstamp-encrypt.svg.
+
+5. qpdf (content/web/qpdf.wasm, qpdf.js)
+   qpdf 12.4.3 (Apache License 2.0), compiled to WebAssembly with Emscripten 7.0.4 from the unmodified,
+   signature-verified source tarball, plus a small glue code of Yinji (pre.js, post.js).
+   qpdf.js is minified output of the Emscripten/Closure compiler, not hand-obfuscated code.
+   Reproducible build instructions and pinned hashes: qpdf-build/README.md, qpdf-build/SOURCES.sha256,
+   qpdf-build/EXPECTED.sha256 in the source repository.
+
+6. How to rebuild
+   See "建置" in README.md of the repository: ./build.sh (needs podman; fetches PDF.js at the pinned commit,
+   applies patch.py, builds with gulp chromium in a pinned Node image), then ./package-store.sh.

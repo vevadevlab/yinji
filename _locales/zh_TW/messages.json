@@ -1,0 +1,353 @@
+{
+ "appName": {
+  "message": "印記 Yinji：PDF 蓋章、簽名與加密"
+ },
+ "appDescription": {
+  "message": "在瀏覽器裡為 PDF 蓋章、簽名，直接存回原檔；也能另存成 AES-256 加密、僅可列印的檔案。全程在你的電腦上處理，不上傳。"
+ },
+ "optionsTitle": {
+  "message": "印記 選項"
+ },
+ "autoSaveNote": {
+  "message": "變更會自動儲存"
+ },
+ "viewerHeading": {
+  "message": "檢視 PDF"
+ },
+ "advancedHeading": {
+  "message": "進階（連結、文字圖層、效能、除錯）"
+ },
+ "savedStatus": {
+  "message": "已儲存"
+ },
+ "warnOwnerPlain": {
+  "message": "擁有者密碼以明文存在這台瀏覽器的設定裡，不會同步到其他裝置。換電腦或清除瀏覽器資料後需重新設定。"
+ },
+ "folderHeading": {
+  "message": "預設存檔資料夾"
+ },
+ "folderCurrent": {
+  "message": "目前："
+ },
+ "desktop": {
+  "message": "桌面"
+ },
+ "chooseFolder": {
+  "message": "選擇資料夾"
+ },
+ "resetFolder": {
+  "message": "還原成桌面"
+ },
+ "folderNote": {
+  "message": "未指定資料夾時，第一次從桌面開始，之後開在上次存檔的位置。"
+ },
+ "folderError": {
+  "message": "無法選擇資料夾：$1"
+ },
+ "folderUnusable": {
+  "message": "預設存檔資料夾無法使用，已改回桌面"
+ },
+ "saveFailed": {
+  "message": "存檔失敗：$1\n\n「$2」目前可能是空檔，請不要關閉這個分頁，再按一次存檔。"
+ },
+ "saveRestored": {
+  "message": "存檔沒有完成：$1\n\n已把「$2」原本的內容寫回去，剛才的修改還沒存。請不要關閉這個分頁，再按一次存檔。"
+ },
+ "saveElsewhere": {
+  "message": "原檔沒有改到。\n\n剛才存到別的位置的「$1」（瀏覽器不提供它的路徑）。\n原檔在：$2\n\n要存回原檔：再按一次存檔，選原檔所在的資料夾，並確認取代。"
+ },
+ "encryptElsewhere": {
+  "message": "原檔沒有改到，仍未加密。\n\n加密版存到別的位置的「$1」（瀏覽器不提供它的路徑）。\n原檔在：$2\n\n要取代原檔：再按一次「加密另存」，選原檔所在的資料夾裡的原檔，並確認取代。"
+ },
+ "pickerFailed": {
+  "message": "無法開啟存檔視窗：$1\n\n請再按一次存檔。"
+ },
+ "resetButton": {
+  "message": "還原預設設定"
+ },
+ "pref_cursorToolOnLoad": {
+  "message": "開啟時的游標工具"
+ },
+ "pref_defaultZoomValue": {
+  "message": "預設縮放比例"
+ },
+ "pref_disableFontFace": {
+  "message": "停用 @font-face"
+ },
+ "pref_disableRange": {
+  "message": "停用分段下載"
+ },
+ "pref_disableStream": {
+  "message": "停用串流下載"
+ },
+ "pref_enableHWA": {
+  "message": "啟用硬體加速"
+ },
+ "pref_enablePrintAutoRotate": {
+  "message": "列印時自動旋轉頁面"
+ },
+ "pref_externalLinkTarget": {
+  "message": "外部連結開啟方式"
+ },
+ "pref_ignoreDestinationZoom": {
+  "message": "忽略文件內連結指定的縮放比例"
+ },
+ "pref_pdfBugEnabled": {
+  "message": "啟用除錯工具"
+ },
+ "pref_scrollModeOnLoad": {
+  "message": "開啟時的捲動方式"
+ },
+ "pref_sidebarViewOnLoad": {
+  "message": "開啟時的側邊欄"
+ },
+ "pref_spreadModeOnLoad": {
+  "message": "開啟時的跨頁顯示"
+ },
+ "pref_textLayerMode": {
+  "message": "文字圖層"
+ },
+ "pref_viewerCssTheme": {
+  "message": "佈景主題"
+ },
+ "pref_viewOnLoad": {
+  "message": "開啟時的頁面位置"
+ },
+ "opt_viewerCssTheme_0": {
+  "message": "跟隨系統"
+ },
+ "opt_viewerCssTheme_1": {
+  "message": "淺色"
+ },
+ "opt_viewerCssTheme_2": {
+  "message": "深色"
+ },
+ "opt_viewOnLoad__1": {
+  "message": "預設"
+ },
+ "opt_viewOnLoad_0": {
+  "message": "回到上次位置"
+ },
+ "opt_viewOnLoad_1": {
+  "message": "從初始位置開始"
+ },
+ "opt_defaultZoomValue_auto": {
+  "message": "自動縮放"
+ },
+ "opt_defaultZoomValue_page_actual": {
+  "message": "實際大小"
+ },
+ "opt_defaultZoomValue_page_fit": {
+  "message": "符合頁面"
+ },
+ "opt_defaultZoomValue_page_width": {
+  "message": "符合頁寬"
+ },
+ "opt_sidebarViewOnLoad__1": {
+  "message": "預設"
+ },
+ "opt_sidebarViewOnLoad_0": {
+  "message": "不顯示側邊欄"
+ },
+ "opt_sidebarViewOnLoad_1": {
+  "message": "顯示縮圖"
+ },
+ "opt_sidebarViewOnLoad_2": {
+  "message": "顯示文件大綱"
+ },
+ "opt_sidebarViewOnLoad_3": {
+  "message": "顯示附件"
+ },
+ "opt_cursorToolOnLoad_0": {
+  "message": "文字選取工具"
+ },
+ "opt_cursorToolOnLoad_1": {
+  "message": "手形工具"
+ },
+ "opt_textLayerMode_0": {
+  "message": "停用文字選取"
+ },
+ "opt_textLayerMode_1": {
+  "message": "啟用文字選取"
+ },
+ "opt_externalLinkTarget_0": {
+  "message": "預設"
+ },
+ "opt_externalLinkTarget_1": {
+  "message": "目前的分頁"
+ },
+ "opt_externalLinkTarget_2": {
+  "message": "新分頁"
+ },
+ "opt_externalLinkTarget_3": {
+  "message": "上層框架"
+ },
+ "opt_externalLinkTarget_4": {
+  "message": "最上層框架"
+ },
+ "opt_scrollModeOnLoad__1": {
+  "message": "預設"
+ },
+ "opt_scrollModeOnLoad_3": {
+  "message": "單頁捲動"
+ },
+ "opt_scrollModeOnLoad_0": {
+  "message": "垂直捲動"
+ },
+ "opt_scrollModeOnLoad_1": {
+  "message": "水平捲動"
+ },
+ "opt_scrollModeOnLoad_2": {
+  "message": "多欄排列"
+ },
+ "opt_spreadModeOnLoad__1": {
+  "message": "預設"
+ },
+ "opt_spreadModeOnLoad_0": {
+  "message": "不跨頁"
+ },
+ "opt_spreadModeOnLoad_1": {
+  "message": "奇數頁跨頁"
+ },
+ "opt_spreadModeOnLoad_2": {
+  "message": "偶數頁跨頁"
+ },
+ "encryptButton": {
+  "message": "加密另存"
+ },
+ "encryptFailed": {
+  "message": "加密另存失敗，沒有產生檔案。請再試一次。"
+ },
+ "encryptNoFixedPassword": {
+  "message": "尚未設定固定的開啟密碼，沒有產生檔案。請到選項頁設定。"
+ },
+ "openPwHeading": {
+  "message": "開啟密碼"
+ },
+ "openPwNone": {
+  "message": "不設（收件人免輸入密碼即可開啟）"
+ },
+ "openPwPrompt": {
+  "message": "每次加密時輸入"
+ },
+ "openPwFixed": {
+  "message": "固定一組"
+ },
+ "fixedPwLabel": {
+  "message": "固定的開啟密碼"
+ },
+ "warnPrompt": {
+  "message": "本工具不保存此密碼，忘記就無法開啟這份檔案。"
+ },
+ "warnFixed": {
+  "message": "密碼以明文存在這台瀏覽器的設定裡，換電腦或清除瀏覽器資料後需重新設定。"
+ },
+ "promptTitle": {
+  "message": "設定開啟密碼"
+ },
+ "promptPassword": {
+  "message": "開啟密碼"
+ },
+ "promptConfirm": {
+  "message": "再輸入一次"
+ },
+ "promptOk": {
+  "message": "加密另存"
+ },
+ "promptCancel": {
+  "message": "取消"
+ },
+ "promptMismatch": {
+  "message": "兩次輸入不一致。"
+ },
+ "promptEmpty": {
+  "message": "請輸入密碼。"
+ },
+ "errSamePassword": {
+  "message": "開啟密碼不能和擁有者密碼相同，否則權限限制會失效。請改用不同的密碼。"
+ },
+ "encryptHeading": {
+  "message": "加密另存"
+ },
+ "encryptIntro": {
+  "message": "蓋完章後按工具列的「加密另存」，章壓平進頁面，另存成 AES-256 加密、可列印、不可複製編輯的 PDF。只有在存檔視窗選了原檔並確認取代，才會覆蓋原檔。"
+ },
+ "ownerPwLabel": {
+  "message": "擁有者密碼（選填，用來解除權限限制）"
+ },
+ "warnOwnerEmpty": {
+  "message": "未設定擁有者密碼時，每份加密檔的權限限制日後無法解除，請保留未加密的蓋章原檔。"
+ },
+ "encryptRestored": {
+  "message": "加密另存沒有完成。你選的是原檔「$1」，已把原本的內容寫回去，這次沒有加密。"
+ },
+ "encryptRestoreFailed": {
+  "message": "加密另存沒有完成，而且原檔「$1」的內容寫不回去，現在可能是空的。請不要關閉這個分頁，按「下載」把檔案另存一份。"
+ },
+ "encryptLeftover": {
+  "message": "加密另存失敗，而且瀏覽器無法自動刪除已建立的空檔案「$1」，請自行刪除。"
+ },
+ "encryptCode": {
+  "message": "（錯誤代碼 $1）"
+ },
+ "aboutLine": {
+  "message": "印記 Yinji © 2026 VEVA DEV，Apache-2.0 授權。免費使用；覺得有幫助，歡迎贊助："
+ },
+ "secEncryption": {
+  "message": "加密："
+ },
+ "secPassword": {
+  "message": "開啟密碼："
+ },
+ "secPermissions": {
+  "message": "權限："
+ },
+ "secSignature": {
+  "message": "數位簽章："
+ },
+ "secEncrypted": {
+  "message": "已加密"
+ },
+ "secNotEncrypted": {
+  "message": "未加密"
+ },
+ "secNeeded": {
+  "message": "需要"
+ },
+ "secNotNeeded": {
+  "message": "不需要"
+ },
+ "secAllAllowed": {
+  "message": "全部允許"
+ },
+ "secPrint": {
+  "message": "列印："
+ },
+ "secCopy": {
+  "message": "複製："
+ },
+ "secModify": {
+  "message": "修改："
+ },
+ "secAnnotate": {
+  "message": "加註："
+ },
+ "secForm": {
+  "message": "填表："
+ },
+ "secAllowed": {
+  "message": "允許"
+ },
+ "secDenied": {
+  "message": "不允許"
+ },
+ "secLowRes": {
+  "message": "僅低解析度"
+ },
+ "secSigned": {
+  "message": "有（未驗證是否有效）"
+ },
+ "secUnsigned": {
+  "message": "未偵測到"
+ }
+}

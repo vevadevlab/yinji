@@ -1,0 +1,353 @@
+{
+ "appName": {
+  "message": "Yinji 印記：PDF 押印・署名・暗号化"
+ },
+ "appDescription": {
+  "message": "ブラウザーで PDF に押印・署名して、元のファイルにそのまま保存。印刷のみ許可する AES-256 暗号化 PDF としても保存できます。処理はすべて端末内で行います。"
+ },
+ "optionsTitle": {
+  "message": "Yinji のオプション"
+ },
+ "autoSaveNote": {
+  "message": "変更は自動的に保存されます。"
+ },
+ "viewerHeading": {
+  "message": "PDF ビューアー"
+ },
+ "advancedHeading": {
+  "message": "詳細設定（リンク、テキストレイヤー、パフォーマンス、デバッグ）"
+ },
+ "savedStatus": {
+  "message": "保存しました"
+ },
+ "warnOwnerPlain": {
+  "message": "権限パスワードはこのブラウザーの設定に平文で保存され、ほかの端末には同期されません。パソコンを変えた場合や閲覧データを消去した場合は、設定し直してください。"
+ },
+ "folderHeading": {
+  "message": "既定の保存先フォルダー"
+ },
+ "folderCurrent": {
+  "message": "現在:"
+ },
+ "desktop": {
+  "message": "デスクトップ"
+ },
+ "chooseFolder": {
+  "message": "フォルダーを選択"
+ },
+ "resetFolder": {
+  "message": "デスクトップに戻す"
+ },
+ "folderNote": {
+  "message": "フォルダーを指定していない場合、初回はデスクトップが開き、2 回目以降は前回保存した場所が開きます。"
+ },
+ "folderError": {
+  "message": "フォルダーを選択できませんでした: $1"
+ },
+ "folderUnusable": {
+  "message": "既定の保存先フォルダーが使用できないため、デスクトップに戻しました"
+ },
+ "saveFailed": {
+  "message": "保存に失敗しました: $1\n\n「$2」は空のファイルになっている可能性があります。このタブを閉じずに、もう一度保存してください。"
+ },
+ "saveRestored": {
+  "message": "保存が完了しませんでした: $1\n\n「$2」の元の内容を書き戻しました。今回の変更はまだ保存されていません。このタブを閉じずに、もう一度保存してください。"
+ },
+ "saveElsewhere": {
+  "message": "元のファイルは変更されていません。\n\n別の場所の「$1」に保存しました（ブラウザーはその場所を通知しません）。\n元のファイルの場所: $2\n\n元のファイルに上書きするには、もう一度保存して、元のファイルがあるフォルダーを開き、置き換えを確認してください。"
+ },
+ "encryptElsewhere": {
+  "message": "元のファイルは変更されておらず、暗号化もされていません。\n\n暗号化したコピーは別の場所の「$1」に保存しました（ブラウザーはその場所を通知しません）。\n元のファイルの場所: $2\n\n元のファイルを置き換えるには、もう一度「暗号化して保存」を押し、元のファイルがあるフォルダーで元のファイルを選んで、置き換えを確認してください。"
+ },
+ "pickerFailed": {
+  "message": "保存ダイアログを開けませんでした: $1\n\nもう一度保存してください。"
+ },
+ "resetButton": {
+  "message": "既定の設定に戻す"
+ },
+ "pref_cursorToolOnLoad": {
+  "message": "開くときのカーソルツール"
+ },
+ "pref_defaultZoomValue": {
+  "message": "既定の拡大率"
+ },
+ "pref_disableFontFace": {
+  "message": "@font-face を無効にする"
+ },
+ "pref_disableRange": {
+  "message": "分割ダウンロードを無効にする"
+ },
+ "pref_disableStream": {
+  "message": "ストリーミングダウンロードを無効にする"
+ },
+ "pref_enableHWA": {
+  "message": "ハードウェアアクセラレーションを有効にする"
+ },
+ "pref_enablePrintAutoRotate": {
+  "message": "印刷時にページを自動で回転する"
+ },
+ "pref_externalLinkTarget": {
+  "message": "外部リンクの開き方"
+ },
+ "pref_ignoreDestinationZoom": {
+  "message": "文書内リンクで指定された拡大率を無視する"
+ },
+ "pref_pdfBugEnabled": {
+  "message": "デバッグツールを有効にする"
+ },
+ "pref_scrollModeOnLoad": {
+  "message": "開くときのスクロール方法"
+ },
+ "pref_sidebarViewOnLoad": {
+  "message": "開くときのサイドバー"
+ },
+ "pref_spreadModeOnLoad": {
+  "message": "開くときの見開き表示"
+ },
+ "pref_textLayerMode": {
+  "message": "テキストレイヤー"
+ },
+ "pref_viewerCssTheme": {
+  "message": "テーマ"
+ },
+ "pref_viewOnLoad": {
+  "message": "開くときの表示位置"
+ },
+ "opt_viewerCssTheme_0": {
+  "message": "システムの設定に合わせる"
+ },
+ "opt_viewerCssTheme_1": {
+  "message": "ライト"
+ },
+ "opt_viewerCssTheme_2": {
+  "message": "ダーク"
+ },
+ "opt_viewOnLoad__1": {
+  "message": "既定"
+ },
+ "opt_viewOnLoad_0": {
+  "message": "前回の位置を表示"
+ },
+ "opt_viewOnLoad_1": {
+  "message": "最初の位置を表示"
+ },
+ "opt_defaultZoomValue_auto": {
+  "message": "自動ズーム"
+ },
+ "opt_defaultZoomValue_page_actual": {
+  "message": "実際のサイズ"
+ },
+ "opt_defaultZoomValue_page_fit": {
+  "message": "ページのサイズに合わせる"
+ },
+ "opt_defaultZoomValue_page_width": {
+  "message": "幅に合わせる"
+ },
+ "opt_sidebarViewOnLoad__1": {
+  "message": "既定"
+ },
+ "opt_sidebarViewOnLoad_0": {
+  "message": "サイドバーを表示しない"
+ },
+ "opt_sidebarViewOnLoad_1": {
+  "message": "サムネイルを表示"
+ },
+ "opt_sidebarViewOnLoad_2": {
+  "message": "文書の目次を表示"
+ },
+ "opt_sidebarViewOnLoad_3": {
+  "message": "添付ファイルを表示"
+ },
+ "opt_cursorToolOnLoad_0": {
+  "message": "テキスト選択ツール"
+ },
+ "opt_cursorToolOnLoad_1": {
+  "message": "手のひらツール"
+ },
+ "opt_textLayerMode_0": {
+  "message": "テキスト選択を無効にする"
+ },
+ "opt_textLayerMode_1": {
+  "message": "テキスト選択を有効にする"
+ },
+ "opt_externalLinkTarget_0": {
+  "message": "既定"
+ },
+ "opt_externalLinkTarget_1": {
+  "message": "現在のタブ"
+ },
+ "opt_externalLinkTarget_2": {
+  "message": "新しいタブ"
+ },
+ "opt_externalLinkTarget_3": {
+  "message": "親フレーム"
+ },
+ "opt_externalLinkTarget_4": {
+  "message": "最上位のフレーム"
+ },
+ "opt_scrollModeOnLoad__1": {
+  "message": "既定"
+ },
+ "opt_scrollModeOnLoad_3": {
+  "message": "ページ単位でスクロール"
+ },
+ "opt_scrollModeOnLoad_0": {
+  "message": "縦スクロール"
+ },
+ "opt_scrollModeOnLoad_1": {
+  "message": "横スクロール"
+ },
+ "opt_scrollModeOnLoad_2": {
+  "message": "折り返しスクロール"
+ },
+ "opt_spreadModeOnLoad__1": {
+  "message": "既定"
+ },
+ "opt_spreadModeOnLoad_0": {
+  "message": "見開きにしない"
+ },
+ "opt_spreadModeOnLoad_1": {
+  "message": "奇数ページ見開き"
+ },
+ "opt_spreadModeOnLoad_2": {
+  "message": "偶数ページ見開き"
+ },
+ "encryptButton": {
+  "message": "暗号化して保存"
+ },
+ "encryptFailed": {
+  "message": "暗号化して保存できませんでした。ファイルは作成されていません。もう一度お試しください。"
+ },
+ "encryptNoFixedPassword": {
+  "message": "固定の開くときのパスワードが設定されていないため、ファイルは作成されていません。オプションページで設定してください。"
+ },
+ "openPwHeading": {
+  "message": "開くときのパスワード"
+ },
+ "openPwNone": {
+  "message": "設定しない（受け取った人はパスワードなしで開けます）"
+ },
+ "openPwPrompt": {
+  "message": "暗号化するたびに入力する"
+ },
+ "openPwFixed": {
+  "message": "固定のパスワードを使う"
+ },
+ "fixedPwLabel": {
+  "message": "固定の開くときのパスワード"
+ },
+ "warnPrompt": {
+  "message": "このツールはパスワードを保存しません。忘れると、そのファイルは開けなくなります。"
+ },
+ "warnFixed": {
+  "message": "パスワードはこのブラウザーの設定に平文で保存されます。パソコンを変えた場合や閲覧データを消去した場合は、設定し直してください。"
+ },
+ "promptTitle": {
+  "message": "開くときのパスワードを設定"
+ },
+ "promptPassword": {
+  "message": "開くときのパスワード"
+ },
+ "promptConfirm": {
+  "message": "もう一度入力してください"
+ },
+ "promptOk": {
+  "message": "暗号化して保存"
+ },
+ "promptCancel": {
+  "message": "キャンセル"
+ },
+ "promptMismatch": {
+  "message": "2 回の入力が一致しません。"
+ },
+ "promptEmpty": {
+  "message": "パスワードを入力してください。"
+ },
+ "errSamePassword": {
+  "message": "開くときのパスワードは権限パスワードと同じにできません。同じにすると権限の制限が効かなくなります。別のパスワードを使ってください。"
+ },
+ "encryptHeading": {
+  "message": "暗号化して保存"
+ },
+ "encryptIntro": {
+  "message": "押印したらツールバーの「暗号化して保存」を押してください。印影はページに統合され、印刷はできてもコピーや編集はできない AES-256 暗号化 PDF として保存されます。保存ダイアログで元のファイルを選んで置き換えを確認した場合にのみ、元のファイルが上書きされます。"
+ },
+ "ownerPwLabel": {
+  "message": "権限パスワード（省略可、制限の解除に使います）"
+ },
+ "warnOwnerEmpty": {
+  "message": "権限パスワードを設定しないと、暗号化した各ファイルの権限の制限は後から解除できません。暗号化していない押印済みの元ファイルを保管してください。"
+ },
+ "encryptRestored": {
+  "message": "暗号化して保存できませんでした。選んだのは元のファイル「$1」だったため、元の内容を書き戻しました。今回は暗号化されていません。"
+ },
+ "encryptRestoreFailed": {
+  "message": "暗号化して保存できませんでした。元のファイル「$1」の内容も書き戻せなかったため、空になっている可能性があります。このタブを閉じずに、「ダウンロード」でファイルを別に保存してください。"
+ },
+ "encryptLeftover": {
+  "message": "暗号化して保存できませんでした。作成された空のファイル「$1」をブラウザーが削除できなかったため、手動で削除してください。"
+ },
+ "encryptCode": {
+  "message": "（エラーコード $1）"
+ },
+ "aboutLine": {
+  "message": "Yinji © 2026 VEVA DEV、Apache-2.0 ライセンス。無料で使えます。役に立った場合はご支援いただけます:"
+ },
+ "secEncryption": {
+  "message": "暗号化:"
+ },
+ "secPassword": {
+  "message": "開くときのパスワード:"
+ },
+ "secPermissions": {
+  "message": "権限:"
+ },
+ "secSignature": {
+  "message": "デジタル署名:"
+ },
+ "secEncrypted": {
+  "message": "暗号化されています"
+ },
+ "secNotEncrypted": {
+  "message": "暗号化されていません"
+ },
+ "secNeeded": {
+  "message": "必要"
+ },
+ "secNotNeeded": {
+  "message": "不要"
+ },
+ "secAllAllowed": {
+  "message": "すべて許可"
+ },
+ "secPrint": {
+  "message": "印刷: "
+ },
+ "secCopy": {
+  "message": "コピー: "
+ },
+ "secModify": {
+  "message": "変更: "
+ },
+ "secAnnotate": {
+  "message": "注釈: "
+ },
+ "secForm": {
+  "message": "フォーム入力: "
+ },
+ "secAllowed": {
+  "message": "許可"
+ },
+ "secDenied": {
+  "message": "許可しない"
+ },
+ "secLowRes": {
+  "message": "低解像度のみ"
+ },
+ "secSigned": {
+  "message": "あり（有効性は未確認）"
+ },
+ "secUnsigned": {
+  "message": "検出されません"
+ }
+}

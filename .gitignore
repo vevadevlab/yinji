@@ -1,0 +1,6 @@
+dist/
+e2e-shots/
+.codegraph/
+store-dist/
+__pycache__/
+.scratch/

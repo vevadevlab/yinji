@@ -1,0 +1,203 @@
+{
+ "appName": {
+  "message": "Yinji: PDF Stamp, Sign & Encrypt"
+ },
+ "appDescription": {
+  "message": "Stamp or sign PDFs in your browser and save in place, or save an AES-256 encrypted, print-only copy. Nothing is uploaded."
+ },
+ "optionsTitle": {
+  "message": "Yinji options"
+ },
+ "autoSaveNote": {
+  "message": "Changes are saved automatically."
+ },
+ "viewerHeading": {
+  "message": "PDF viewer"
+ },
+ "advancedHeading": {
+  "message": "Advanced (links, text layer, performance, debugging)"
+ },
+ "savedStatus": {
+  "message": "Saved"
+ },
+ "warnOwnerPlain": {
+  "message": "The owner password is stored as plain text in this browser's settings and is not synced to other devices. After switching computers or clearing browser data, set it again."
+ },
+ "folderHeading": {
+  "message": "Default save folder"
+ },
+ "folderCurrent": {
+  "message": "Current:"
+ },
+ "desktop": {
+  "message": "Desktop"
+ },
+ "chooseFolder": {
+  "message": "Choose folder"
+ },
+ "resetFolder": {
+  "message": "Reset to Desktop"
+ },
+ "folderNote": {
+  "message": "Without a chosen folder, the first save starts on the Desktop; later saves open where you last saved."
+ },
+ "folderError": {
+  "message": "Could not choose the folder: $1"
+ },
+ "folderUnusable": {
+  "message": "The default save folder is unavailable and has been reset to the Desktop"
+ },
+ "saveFailed": {
+  "message": "Saving failed: $1\n\n\"$2\" may now be empty. Do not close this tab; save again."
+ },
+ "saveRestored": {
+  "message": "Saving failed: $1\n\nThe previous content of \"$2\" was written back; your latest changes are not saved. Do not close this tab; save again."
+ },
+ "saveElsewhere": {
+  "message": "The original file was not changed.\n\nYou saved “$1” in a different location (the browser does not reveal its path).\nThe original is at: $2\n\nTo save over it: save again, open its folder and confirm replacing it."
+ },
+ "encryptElsewhere": {
+  "message": "The original file was not changed and is still not encrypted.\n\nThe encrypted copy went to “$1” in a different location (the browser does not reveal its path).\nThe original is at: $2\n\nTo replace it: press “Save encrypted” again, pick the original in its folder and confirm replacing it."
+ },
+ "pickerFailed": {
+  "message": "Could not open the save dialog: $1\n\nPlease save again."
+ },
+ "encryptButton": {
+  "message": "Save encrypted"
+ },
+ "encryptFailed": {
+  "message": "Encrypted save failed. No file was created. Please try again."
+ },
+ "encryptNoFixedPassword": {
+  "message": "No fixed open password is set, so no file was created. Set one in the options page."
+ },
+ "openPwHeading": {
+  "message": "Open password"
+ },
+ "openPwNone": {
+  "message": "None (recipients open the file without a password)"
+ },
+ "openPwPrompt": {
+  "message": "Ask every time I save"
+ },
+ "openPwFixed": {
+  "message": "One fixed password"
+ },
+ "fixedPwLabel": {
+  "message": "Fixed open password"
+ },
+ "warnPrompt": {
+  "message": "This tool does not store this password. If you forget it, the file cannot be opened."
+ },
+ "warnFixed": {
+  "message": "The password is stored as plain text in this browser's settings. After switching computers or clearing browser data, set it again."
+ },
+ "promptTitle": {
+  "message": "Set open password"
+ },
+ "promptPassword": {
+  "message": "Open password"
+ },
+ "promptConfirm": {
+  "message": "Enter it again"
+ },
+ "promptOk": {
+  "message": "Save encrypted"
+ },
+ "promptCancel": {
+  "message": "Cancel"
+ },
+ "promptMismatch": {
+  "message": "The two entries do not match."
+ },
+ "promptEmpty": {
+  "message": "Please enter a password."
+ },
+ "errSamePassword": {
+  "message": "The open password must differ from the owner password; otherwise the restrictions would not apply. Please use a different password."
+ },
+ "encryptHeading": {
+  "message": "Save encrypted"
+ },
+ "encryptIntro": {
+  "message": "After stamping, press \"Save encrypted\" in the toolbar. The stamp is flattened into the page and saved as an AES-256 encrypted PDF that can be printed but not copied or edited. The original file is overwritten only if you pick it in the save dialog and confirm replacing it."
+ },
+ "ownerPwLabel": {
+  "message": "Owner password (optional, used to lift the restrictions)"
+ },
+ "warnOwnerEmpty": {
+  "message": "Without an owner password, the restrictions on each encrypted file can never be lifted later. Keep the unencrypted stamped original."
+ },
+ "encryptRestored": {
+  "message": "Encrypted save did not finish. You picked the original file \"$1\", so its previous content was written back. This save did not encrypt it."
+ },
+ "encryptRestoreFailed": {
+  "message": "Encrypted save did not finish, and the original file \"$1\" could not be written back; it may now be empty. Keep this tab open and use Download to save a copy."
+ },
+ "encryptLeftover": {
+  "message": "Encrypted save failed, and the browser could not delete the empty file \"$1\" it created. Please delete it yourself."
+ },
+ "encryptCode": {
+  "message": " (code $1)"
+ },
+ "aboutLine": {
+  "message": "Yinji © 2026 VEVA DEV, Apache-2.0. Free to use; if it helps you, you can support it:"
+ },
+ "secEncryption": {
+  "message": "Encryption:"
+ },
+ "secPassword": {
+  "message": "Open password:"
+ },
+ "secPermissions": {
+  "message": "Permissions:"
+ },
+ "secSignature": {
+  "message": "Digital signature:"
+ },
+ "secEncrypted": {
+  "message": "Encrypted"
+ },
+ "secNotEncrypted": {
+  "message": "Not encrypted"
+ },
+ "secNeeded": {
+  "message": "Required"
+ },
+ "secNotNeeded": {
+  "message": "Not required"
+ },
+ "secAllAllowed": {
+  "message": "All allowed"
+ },
+ "secPrint": {
+  "message": "Printing: "
+ },
+ "secCopy": {
+  "message": "Copying: "
+ },
+ "secModify": {
+  "message": "Changing: "
+ },
+ "secAnnotate": {
+  "message": "Commenting: "
+ },
+ "secForm": {
+  "message": "Form filling: "
+ },
+ "secAllowed": {
+  "message": "Allowed"
+ },
+ "secDenied": {
+  "message": "Not allowed"
+ },
+ "secLowRes": {
+  "message": "Low resolution only"
+ },
+ "secSigned": {
+  "message": "Present (validity not checked)"
+ },
+ "secUnsigned": {
+  "message": "None detected"
+ }
+}
