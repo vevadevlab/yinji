@@ -67,13 +67,11 @@
 
 ## 安裝
 
-**Chrome 線上應用程式商店：準備上架中，目前還不能從商店安裝。** 上架後，安裝連結會放在這裡。
+**[從 Chrome 線上應用程式商店安裝](https://chromewebstore.google.com/detail/yinji-pdf-stamp-sign-encr/ngapdfbbpinjdlehcedhpdpaaladamdl)**
 
-<!-- 商店連結佔位：上架後把上面那一行換成
-**[從 Chrome 線上應用程式商店安裝](商店網址)**
-上架前不要放任何商店連結。 -->
+安裝後，到印記的詳細資料開啟「允許存取檔案網址」，才能開啟本機的 PDF。
 
-想先試用，可以從原始碼建置後載入（需要 Linux 或有 podman 的環境）：
+想自己檢查或重建的話，也可以從原始碼建置後載入（需要 Linux 或有 podman 的環境）：
 
 1. 取得原始碼後執行 `./build.sh`，產生 `dist/`。
 2. 在瀏覽器開 `chrome://extensions`，開啟「開發人員模式」，按「載入未封裝項目」，選 `dist/`。

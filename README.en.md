@@ -67,13 +67,11 @@ Yinji is clear about what it does and does not do:
 
 ## Install
 
-**Chrome Web Store: listing in preparation. Yinji cannot be installed from the store yet.** The install link will appear here once it is listed.
+**[Install from the Chrome Web Store](https://chromewebstore.google.com/detail/yinji-pdf-stamp-sign-encr/ngapdfbbpinjdlehcedhpdpaaladamdl)**
 
-<!-- Store link placeholder: after the listing is live, replace the line above with
-**[Install from the Chrome Web Store](STORE_URL)**
-Do not add any store link before then. -->
+After installing, open Yinji's details and turn on "Allow access to file URLs" so it can open local PDFs.
 
-To try it now, build it from source and load it (needs Linux or an environment with podman):
+Prefer to inspect or rebuild it yourself? Build it from source and load it (needs Linux or an environment with podman):
 
 1. Get the source and run `./build.sh`. It produces `dist/`.
 2. Open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and select `dist/`.
