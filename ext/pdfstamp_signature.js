@@ -1,16 +1,25 @@
 // 「簽章 → 圖片」保留原圖顏色與透明背景：存 PNG，用圖片（stamp）編輯器放到頁面。
 
 const MAX_SIDE = 1024; // 存在 localStorage，過大的圖先縮小。
+// 每枚 dataURL 上限：localStorage 配額約 5M 字元，要放得下 5 枚。
+const MAX_LENGTH = 800_000;
 
 function toImageData(bitmap) {
-  const ratio = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * ratio);
-  canvas.height = Math.round(bitmap.height * ratio);
-  canvas
-    .getContext("2d")
-    .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/png");
+  let ratio = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  for (;;) {
+    canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
+    canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+    canvas
+      .getContext("2d")
+      .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/png");
+    if (url.length <= MAX_LENGTH) {
+      return url;
+    }
+    // 長度大致與像素數成正比；多縮一點，避免反覆重試。
+    ratio *= Math.sqrt(MAX_LENGTH / url.length) * 0.95;
+  }
 }
 
 function showImage(svg, imageData, svgFactory) {

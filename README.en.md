@@ -46,7 +46,7 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 
 ## Features
 
-- **Three ways to sign**: type it, draw it, or use an image as a seal. Image seals keep their original colors and transparency and can be moved and resized; typed and drawn signatures are black. Save the ones you use often and pick them again next time.
+- **Three ways to sign**: type it, draw it, or use an image as a seal. Image seals keep their original colors and transparency and can be moved and resized; typed and drawn signatures are black. Save the ones you use often (up to 5; very large image seals are scaled down) and pick them again next time.
 - **Save back to the original**: for a local PDF, ⌘S / Ctrl+S saves back to the original once you pick it in the system save dialog and confirm replacing it, and warns you if you saved somewhere else and the original is unchanged.
 - **Encrypted save**: AES-256, printable, no copying or editing, stamps flattened, `-Yinji` added to the file name. The original is left alone unless you pick it in the save dialog and confirm replacing it.
 - **Open password, three choices**: none (default; recipients just open the file), ask every time you save, or one fixed password.
@@ -83,6 +83,8 @@ Requires a Chromium-based browser, version 103 or later.
 
 Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or the download button) → pick the original file in the save dialog and confirm replacing it. To hand someone an encrypted copy, use "Save encrypted" in the toolbar.
 
+- The drop-down panels of the signature, highlight, text, draw and image tools close when you click elsewhere (you stay in that editing mode); click the tool button again to reopen.
+- Saved stamps and signatures live only in this browser and are deleted if you remove the extension. If the browser storage for them is full, you are told the signature was not saved; it is still placed on the page.
 - To confirm the encryption worked, open the output file and choose "Document Properties" from the Tools menu.
 - The browser does not tell an extension where a local file lives. The first time you save back a PDF from a given folder, the save dialog opens in your default save folder (the desktop if none is set) and you pick the original's folder yourself. After writing, Yinji re-reads the original to confirm it changed; if it did not, you are told and the tab still counts as unsaved. Once a save-back is confirmed, ⌘S for other PDFs in that folder opens the dialog there.
 - The browser empties the file at the moment you confirm replacing it. If something fails afterwards, Yinji writes the previous content back. Keep the tab open until saving finishes.

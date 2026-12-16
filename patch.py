@@ -171,6 +171,64 @@ def patch_signature(src):
     )
 
 
+def patch_signature_storage(src):
+    """寫不進 localStorage（配額占滿）時不留半套：清單不保留該筆、提示使用者，章照樣放到頁面。"""
+    replace(
+        src / "web/generic_signature_storage.js",
+        "    this.#signatures.set(uuid, data);\n    this.#save();\n",
+        "    this.#signatures.set(uuid, data);\n"
+        "    try {\n"
+        "      this.#save();\n"
+        "    } catch (reason) {\n"
+        "      this.#signatures.delete(uuid);\n"
+        "      console.warn(`SignatureStorage.create: ${reason.name}`);\n"
+        '      window.alert(chrome.i18n.getMessage("signatureNotSaved"));\n'
+        "      return null;\n"
+        "    }\n",
+    )
+
+
+def patch_menus(src):
+    """編輯工具的下拉面板：點面板與其按鈕以外的地方只收面板（編輯模式照舊）；面板收起時按工具鈕是重新打開。"""
+    toolbar = src / "web/toolbar.js"
+    replace(
+        toolbar,
+        '    // The buttons within the toolbar.\n'
+        "    for (const { element, eventName, eventDetails, telemetry } of buttons) {\n"
+        '      element.addEventListener("click", evt => {\n',
+        "    const panels = buttons\n"
+        "      .map(({ element }) => [\n"
+        "        element,\n"
+        '        document.getElementById(element.getAttribute("aria-controls")),\n'
+        "      ])\n"
+        "      .filter(([, panel]) => panel);\n"
+        "    // 用 capture：pdf.js 的編輯層會 stopPropagation。對話框（新增簽章等）不算「畫面其他位置」。\n"
+        "    window.addEventListener(\n"
+        '      "pointerdown",\n'
+        "      ({ target }) => {\n"
+        '        if (target.closest?.("dialog")) {\n'
+        "          return;\n"
+        "        }\n"
+        "        for (const [button, panel] of panels) {\n"
+        "          if (!button.contains(target) && !panel.contains(target)) {\n"
+        '            panel.classList.add("hidden");\n'
+        '            button.setAttribute("aria-expanded", "false");\n'
+        "          }\n"
+        "        }\n"
+        "      },\n"
+        "      { capture: true }\n"
+        "    );\n\n"
+        '    // The buttons within the toolbar.\n'
+        "    for (const { element, eventName, eventDetails, telemetry } of buttons) {\n"
+        '      element.addEventListener("click", evt => {\n'
+        "        const panel = panels.find(([button]) => button === element)?.[1];\n"
+        '        if (panel?.classList.contains("hidden") && element.classList.contains("toggled")) {\n'
+        '          toggleExpandedBtn(element, true, panel);\n'
+        "          return;\n"
+        "        }\n",
+    )
+
+
 def patch_icon(src):
     """圖示換成自己的（固定一套）：沿用上游的檔名，另給檢視器與選項頁分頁圖示。"""
     chromium = src / "extensions/chromium"
@@ -625,6 +683,8 @@ def main():
         "",
     )
     patch_signature(src)
+    patch_signature_storage(src)
+    patch_menus(src)
     patch_icon(src)
     # 以啟動參數開 PDF（瀏覽器沒開時雙擊檔案）時，導覽早於轉址規則生效，走上游的備援：
     # 在 file: 頁面裡嵌 iframe，而第三方 iframe 不准開存檔視窗。本機 PDF 改成讓分頁本身

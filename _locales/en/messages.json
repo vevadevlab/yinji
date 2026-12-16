@@ -199,5 +199,8 @@
  },
  "secUnsigned": {
   "message": "None detected"
+ },
+ "signatureNotSaved": {
+  "message": "This signature was not saved: the browser's storage for signatures is full. It is still placed on the page. To save it, delete a saved signature first, then add it again."
  }
 }

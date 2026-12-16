@@ -11,6 +11,7 @@ import base64
 import datetime
 import functools
 import http.server
+import io
 import json
 import shutil
 import signal
@@ -1683,6 +1684,7 @@ def draw_ink(page):
             page.mouse.move(x0 + step * 18, y0 + dy + (step % 3) * 12, steps=2)
         page.mouse.up()
         time.sleep(0.4)
+    page.click("#editorInkButton")  # 面板在畫第一筆時已收起，這下是重新打開
     page.click("#editorInkButton")  # 關掉繪圖模式，筆畫才算定稿
     time.sleep(1)
 
@@ -2099,6 +2101,194 @@ def language_mixed_tests(pw, work):
     wait_exit(process)
 
 
+# ---- 下拉面板點外部收合、大圖章與儲存空間占滿 ----
+
+EDITOR_PANELS = ("Signature", "Highlight", "FreeText", "Ink", "Stamp")
+STORED_SIGNATURES = "() => Object.values(JSON.parse(localStorage.getItem('pdfjs.signature') || '{}'))"
+# 把 localStorage 塞到只剩不到 1000 字元，模擬舊的大章占滿配額。
+FILL_STORAGE = """() => {
+  let text = "";
+  for (let size = 1 << 22; size >= 1000; size >>= 1) {
+    try { localStorage.setItem("e2e-filler", text + "x".repeat(size)); text += "x".repeat(size); } catch {}
+  }
+}"""
+
+
+def make_big_seal(path):
+    """1600×1600 雜訊、四周透明：PNG 幾乎壓不下去，不縮小就塞不進 localStorage。"""
+    image = Image.frombytes("RGBA", (1600, 1600), os.urandom(1600 * 1600 * 4))
+    alpha = Image.new("L", image.size, 0)
+    ImageDraw.Draw(alpha).rectangle((200, 200, 1399, 1399), fill=255)
+    image.putalpha(alpha)
+    image.save(path)
+
+
+def panel_state(page, button, panel):
+    return (page.is_visible(panel), page.get_attribute(button, "aria-expanded"),
+            "toggled" in (page.get_attribute(button, "class") or ""))
+
+
+def add_image(page, path):
+    """從目前狀態打開簽章面板與對話框，加入一張圖片章。"""
+    if page.is_visible("#addSignatureDialog"):  # 上一步失敗時對話框會卡住
+        page.click("#addSignatureCancelButton")
+    if not page.is_visible("#editorSignatureParamsToolbar"):
+        page.click("#editorSignatureButton")
+    page.wait_for_timeout(500)
+    if not page.is_visible("#addSignatureDialog"):
+        page.click("#editorSignatureAddSignature")
+    page.click("#addSignatureImageButton")
+    page.set_input_files("#addSignatureFilePicker", str(path))
+    page.wait_for_selector("#addSignatureAddButton:not([disabled])")
+    page.click("#addSignatureAddButton")
+
+
+def menu_tests(pw, work):
+    pdf = work / "選單.pdf"
+    make_pdf(pdf)
+    context = launch(pw, str(work / "profile-menus"))
+    allow_file_access(context)
+    page = open_pdf(context, pdf)
+
+    def click_page():
+        area = page.locator("#viewerContainer").bounding_box()
+        page.mouse.click(area["x"] + 40, area["y"] + area["height"] - 40)
+
+    for name in EDITOR_PANELS:
+        button, panel = f"#editor{name}Button", f"#editor{name}ParamsToolbar"
+        page.click(button)
+        page.wait_for_selector(panel, state="visible")
+        if name == "Signature" and page.is_visible("#addSignatureDialog"):
+            page.click("#addSignatureCancelButton")
+        for label, outside in (("頁面", click_page), ("工具列", lambda: page.click("#pageNumber"))):
+            outside()
+            page.wait_for_timeout(300)
+            state = panel_state(page, button, panel)
+            check(f"{name} 面板：點{label}收合、模式仍啟用", state == (False, "false", True), str(state))
+            if not page.is_visible(panel):
+                page.click(button)
+                page.wait_for_timeout(300)
+            state = panel_state(page, button, panel)
+            check(f"{name} 面板：收合後按工具鈕重新打開", state == (True, "true", True), str(state))
+        inside = page.locator(panel).bounding_box()
+        page.mouse.click(inside["x"] + 3, inside["y"] + 3)
+        page.wait_for_timeout(300)
+        check(f"{name} 面板：點面板內部不收合", page.is_visible(panel))
+        page.click(button)
+        page.wait_for_timeout(300)
+        state = panel_state(page, button, panel)
+        check(f"{name} 面板：開著時按工具鈕退出模式", state == (False, "false", False), str(state))
+
+    # 收合後編輯模式照常可用：直接在頁面上畫。
+    page.click("#editorInkButton")
+    page.wait_for_timeout(500)
+    text_box = page.locator(".page").first.bounding_box()
+    page.mouse.move(text_box["x"] + 100, text_box["y"] + 300)
+    page.mouse.down()
+    page.mouse.move(text_box["x"] + 250, text_box["y"] + 360, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(500)
+    closed = not page.is_visible("#editorInkParamsToolbar")
+    page.click("#editorInkButton")  # 重開面板
+    page.click("#editorInkButton")  # 退出模式，筆畫才定稿
+    page.wait_for_timeout(1000)
+    stored = page.evaluate("PDFViewerApplication.pdfDocument.annotationStorage.size")
+    check("面板收合的同一下手繪照常畫得出筆畫", closed and stored >= 1, str(stored))
+    page.close()
+
+    # 右上「工具」次要選單
+    page = open_pdf(context, pdf)
+    page.click("#viewsManagerToggleButton")
+    for label, outside in (("頁面", click_page), ("工具列", lambda: page.click("#pageNumber")),
+                           ("側欄", lambda: page.locator("#viewsManagerContent").click(position={"x": 5, "y": 300}))):
+        page.click("#secondaryToolbarToggleButton")
+        page.wait_for_selector("#secondaryToolbar", state="visible")
+        outside()
+        page.wait_for_timeout(300)
+        check(f"「工具」選單：點{label}收合", not page.is_visible("#secondaryToolbar")
+              and page.get_attribute("#secondaryToolbarToggleButton", "aria-expanded") == "false")
+        if page.is_visible("#secondaryToolbar"):
+            page.click("#secondaryToolbarToggleButton")
+    page.click("#viewsManagerSelectorButton")
+    page.wait_for_selector("#viewsManagerSelectorOptions", state="visible")
+    click_page()
+    page.wait_for_timeout(300)
+    check("側欄檢視下拉選單：點頁面收合", not page.is_visible("#viewsManagerSelectorOptions"))
+    page.close()
+
+    # 大圖章：存得下 5 枚、重開分頁還在、保留透明。
+    big = work / "大章.png"
+    make_big_seal(big)
+    page = open_pdf(context, pdf)
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    for index in range(5):
+        # 每枚用不同檔名：同一個路徑再選一次，上游的檔案欄位不會觸發 change。
+        copy = work / f"大章{index}.png"
+        shutil.copy(big, copy)
+        add_image(page, copy)
+        page.wait_for_timeout(1500)
+    lengths = page.evaluate(f"({STORED_SIGNATURES})().map(s => s.imageData.length)")
+    check("大圖章 5 枚都存得下（每枚 ≤800,000 字元）", len(lengths) == 5 and max(lengths) <= 800_000 and not dialogs,
+          f"{lengths} {dialogs}")
+    page.close()
+    page = open_pdf(context, pdf)
+    page.click("#editorSignatureButton")
+    try:
+        page.wait_for_selector(".toolbarAddSignatureButton", timeout=10000)
+    except PlaywrightError:
+        pass
+    check("重開分頁大圖章仍在清單", page.locator(".toolbarAddSignatureButton").count() == 5,
+          str(page.locator(".toolbarAddSignatureButton").count()))
+    stored = page.evaluate(f"({STORED_SIGNATURES})()")
+    if stored:
+        saved = Image.open(io.BytesIO(base64.b64decode(stored[0]["imageData"].split(",", 1)[1]))).convert("RGBA")
+        check("縮小後的章保留透明邊與不透明內容",
+              saved.getpixel((0, 0))[3] == 0 and saved.getpixel((saved.width // 2, saved.height // 2))[3] == 255, str(saved.size))
+    page.evaluate("localStorage.removeItem('pdfjs.signature')")
+    page.close()
+
+    # 配額占滿：不留半套、章照樣放上、有提示、之後仍可操作。
+    seal = work / "選單假章.png"
+    make_seal(seal)
+    page = open_pdf(context, pdf)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    add_image(page, seal)
+    page.wait_for_selector(".stampEditor canvas")
+    page.evaluate(FILL_STORAGE)
+    add_image(page, big)
+    page.wait_for_timeout(2000)
+    alerts = page.evaluate("window.__alerts")  # FAKE_PICKER 把 window.alert 換成記錄
+    check("配額占滿（圖片）：提示沒有存起來", len(alerts) == 1 and alerts[0] == page.evaluate("chrome.i18n.getMessage('signatureNotSaved')"), str(alerts))
+    check("配額占滿（圖片）：對話框關閉、章照樣放到頁面、無未捕捉錯誤",
+          not page.is_visible("#addSignatureDialog") and page.locator(".stampEditor canvas").count() == 2 and not errors,
+          f"stamps={page.locator('.stampEditor canvas').count()} {errors}")
+    check("配額占滿（圖片）：清單與儲存都不留半套",
+          page.locator(".toolbarAddSignatureButton").count() == 1 and len(page.evaluate(STORED_SIGNATURES)) == 1)
+    page.evaluate(FILL_STORAGE)
+    page.evaluate("window.__alerts.length = 0")
+    if not page.is_visible("#editorSignatureParamsToolbar"):
+        page.click("#editorSignatureButton")
+    page.click("#editorSignatureAddSignature")
+    page.click("#addSignatureTypeButton")
+    page.fill("#addSignatureTypeInput", "Test Signature " * 3)
+    page.click("#addSignatureAddButton")
+    page.wait_for_timeout(2000)
+    alerts = page.evaluate("window.__alerts")
+    check("配額占滿（打字）：提示、對話框關閉、清單不留半套",
+          len(alerts) == 1 and not page.is_visible("#addSignatureDialog") and not errors
+          and page.locator(".toolbarAddSignatureButton").count() == 1, f"{alerts} {errors}")
+    if not page.is_visible("#editorSignatureParamsToolbar"):
+        page.click("#editorSignatureButton")
+    page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.click()
+    page.wait_for_timeout(500)
+    check("配額占滿後仍可刪除已存的章", not page.evaluate(STORED_SIGNATURES) and not errors, str(errors))
+    page.evaluate("localStorage.removeItem('e2e-filler')")
+    page.close()
+    context.close()
+
+
 def run_groups(pw, work, names):
     for name in names:
         if name == "cold_starts":
@@ -2450,7 +2640,7 @@ def main(work):
     SHOTS.mkdir(exist_ok=True)
     with sync_playwright() as pw:
         main_flow(pw, work)
-        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
+        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
     print_timings()
     print(f"結果：{sum(results)}/{len(results)} PASS")
     return 0 if all(results) else 1
@@ -2459,17 +2649,18 @@ def main(work):
 GROUP_FUNCTIONS = {
     "source": source_tests, "encrypt": encrypt_tests, "overwrite": overwrite_group, "ink": ink_tests,
     "cleanup": cleanup_tests, "update": update_tests, "access": file_access_tests,
+    "menus": menu_tests,
 }
 COLD_STARTS = 5  # 預設流程的冷啟動次數；--cold-starts N 可拉高（統計驗證用 40 以上）
 # 互相獨立、各用自己的暫存設定檔與連接埠的群組；每組一個行程平行跑。耗時最長的排前面。
 PARALLEL_GROUPS = [
     ["encrypt", "overwrite"], ["main"], ["cold_starts"], ["source"],
-    ["ink", "cleanup", "update", "access", "language-en", "language-ja", "language-zh", "language-mixed"],
+    ["ink", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
 ]
 if sys.platform == "win32":  # Windows（Edge）：5 個行程，各組耗時接近（encrypt 與 overwrite 拆開、source 與 overwrite 同一行程）
     PARALLEL_GROUPS = [
         ["encrypt"], ["main"], ["overwrite", "source"], ["cold_starts", "ink"],
-        ["cleanup", "update", "access", "language-en", "language-ja", "language-zh", "language-mixed"],
+        ["cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
     ]
 
 
