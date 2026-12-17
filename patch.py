@@ -172,19 +172,16 @@ def patch_signature(src):
 
 
 def patch_signature_storage(src):
-    """寫不進 localStorage（配額占滿）時不留半套：清單不保留該筆、提示使用者，章照樣放到頁面。"""
+    """已存簽章改用自己的儲存類別（chrome.storage.local）；選項頁的匯出、匯入用同一份。"""
+    storage = HERE / "ext/pdfstamp_signature_storage.js"
+    options = src / "extensions/chromium/options"
+    shutil.copy(storage, src / "web/pdfstamp_signature_storage.js")
+    shutil.copy(storage, options / "signature_storage.js")
+    shutil.copy(HERE / "ext/options_signatures.js", options / "signatures.js")
     replace(
-        src / "web/generic_signature_storage.js",
-        "    this.#signatures.set(uuid, data);\n    this.#save();\n",
-        "    this.#signatures.set(uuid, data);\n"
-        "    try {\n"
-        "      this.#save();\n"
-        "    } catch (reason) {\n"
-        "      this.#signatures.delete(uuid);\n"
-        "      console.warn(`SignatureStorage.create: ${reason.name}`);\n"
-        '      window.alert(chrome.i18n.getMessage("signatureNotSaved"));\n'
-        "      return null;\n"
-        "    }\n",
+        src / "web/chromecom.js",
+        'import { SignatureStorage } from "./generic_signature_storage.js";\n',
+        'import { SignatureStorage } from "./pdfstamp_signature_storage.js";\n',
     )
 
 
@@ -1011,6 +1008,16 @@ def main():
         "      </section>\n"
         "      <!-- yinji:encrypt -->\n"
         '      <section class="yj-section">\n'
+        '        <h2 data-i18n="sigHeading"></h2>\n'
+        '        <p class="yj-help" data-i18n="sigIntro"></p>\n'
+        '        <div class="yj-actions">\n'
+        '          <button id="yinji-sig-export" type="button" data-i18n="sigExport"></button>\n'
+        '          <button id="yinji-sig-import" type="button" data-i18n="sigImport"></button>\n'
+        '          <input id="yinji-sig-import-file" type="file" accept=".json,application/json" hidden />\n'
+        "        </div>\n"
+        '        <p id="yinji-sig-status" class="yj-note" role="status"></p>\n'
+        "      </section>\n"
+        '      <section class="yj-section">\n'
         '        <h2 data-i18n="viewerHeading"></h2>\n'
         '        <div id="settings-boxes"></div>\n'
         '        <details class="yj-advanced">\n'
@@ -1029,7 +1036,8 @@ def main():
         '    <p id="yinji-save-status" class="yj-toast" role="status" aria-live="polite"></p>\n'
         '    <script src="i18n.js"></script>\n    <script src="options.js"></script>\n'
         '    <script src="status.js"></script>\n'
-        '    <script type="module" src="pdfstamp.js"></script>',
+        '    <script type="module" src="pdfstamp.js"></script>\n'
+        '    <script type="module" src="signatures.js"></script>',
     )
 
     manifest = src / "extensions/chromium/manifest.json"
@@ -1133,7 +1141,8 @@ def check_options_page(dist, schema):
                 errors.append(f"options.css 不得含 {banned}")
     for ident in ("settings-boxes", "settings-advanced", "reset-button", "pdfstamp-folder", "pdfstamp-choose", "pdfstamp-reset",
                   "yinji-fixed-password", "yinji-fixed-label", "yinji-owner-password", "yinji-warn-prompt", "yinji-warn-fixed",
-                  "yinji-warn-owner", "yinji-warn-owner-plain", "yinji-warn-same", "yinji-save-status"):
+                  "yinji-warn-owner", "yinji-warn-owner-plain", "yinji-warn-same", "yinji-save-status",
+                  "yinji-sig-export", "yinji-sig-import", "yinji-sig-import-file", "yinji-sig-status"):
         if f'id="{ident}"' not in html:
             errors.append(f"options.html 缺 id={ident}")
     if len(re.findall(r'name="yinji-open"', html)) != 3:
@@ -1223,6 +1232,12 @@ def check_dist(dist):
     if '"pdfjs-chrome-file-access-message"' not in viewer_js:
         errors.append("viewer.mjs 沒有設定檔案網址權限訊息的 data-l10n-id")
     errors += check_options_page(dist, schema)
+    # 已存簽章必須走自己的儲存類別（chrome.storage.local）；上游 localStorage 版不得留在檢視器。
+    if "yinjiSignatures" not in viewer_js or re.search(r"localStorage\.setItem\(\s*KEY_STORAGE", viewer_js):
+        errors.append("viewer.mjs 的簽章儲存不是 chrome.storage.local 版")
+    for name in ("options/signatures.js", "options/signature_storage.js"):
+        if not (dist / name).is_file():
+            errors.append(f"dist 缺 {name}")
     handler_js = (dist / "pdfHandler.js").read_text(encoding="utf-8")
     for needle in ("chrome.webNavigation.onCompleted.addListener(", "tab.url !== details.url", "function scanFilePdfTabs(", "chrome.tabs.query({ url: \"file:///*\" }", "function isFilePdfUrl(", "function stableRules(", "stableRules(rules) === stableRules(addRules)", "removeRuleIds: rules.map(r => r.id)", "async function detectHeaderCondition()", "headerConditionDetection ||= detectHeaderCondition()", "if (supported === null) {", "chrome.runtime.lastError || items?.hasPdfRedirector", "e?.message === \"No SW\"", "// Throws synchronously if not supported.\n    // Yinji：removeRuleIds 先清掉", "condition: { urlFilter: \"|does_not_match_anything\" },"):
         if needle not in handler_js:

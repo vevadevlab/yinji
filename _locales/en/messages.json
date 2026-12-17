@@ -201,6 +201,36 @@
   "message": "None detected"
  },
  "signatureNotSaved": {
-  "message": "This signature was not saved: the browser's storage for signatures is full. It is still placed on the page. To save it, delete a saved signature first, then add it again."
+  "message": "This signature was not saved: 5 are already saved, or the browser could not write it. It is still placed on the page. To save it, delete a saved signature first, then add it again."
+ },
+ "sigHeading": {
+  "message": "Signature file"
+ },
+ "sigIntro": {
+  "message": "When you switch to another browser or computer, use this to take your saved signatures with you. The file contains your signature images and is not encrypted, so keep it as safe as your seal."
+ },
+ "sigExport": {
+  "message": "Export signature file"
+ },
+ "sigImport": {
+  "message": "Import signature file"
+ },
+ "sigExportEmpty": {
+  "message": "There are no saved signatures yet."
+ },
+ "sigImported": {
+  "message": "Added: $1. Skipped because already saved: $2. Skipped because only 5 can be saved: $3."
+ },
+ "sigImportBad": {
+  "message": "This file is not a usable Yinji signature file. Your saved signatures are unchanged."
+ },
+ "sigImportFailed": {
+  "message": "Nothing was imported because saving failed. Your saved signatures are unchanged."
+ },
+ "signatureDeleteConfirm": {
+  "message": "Delete this saved signature? This cannot be undone."
+ },
+ "signatureNotDeleted": {
+  "message": "The signature was not deleted because the change could not be saved. It is still in the list."
  }
 }

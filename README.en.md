@@ -84,7 +84,9 @@ Requires a Chromium-based browser, version 103 or later.
 Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or the download button) → pick the original file in the save dialog and confirm replacing it. To hand someone an encrypted copy, use "Save encrypted" in the toolbar.
 
 - The drop-down panels of the signature, highlight, text, draw and image tools close when you click elsewhere (you stay in that editing mode); click the tool button again to reopen.
-- Saved stamps and signatures live only in this browser and are deleted if you remove the extension. If the browser storage for them is full, you are told the signature was not saved; it is still placed on the page.
+- Saved stamps and signatures live only in this browser, are not synced to other browsers or computers, and are deleted if you remove the extension. If one cannot be written, you are told it was not saved; it is still placed on the page. Deleting a saved one asks for confirmation.
+- Switching browser or computer: export under "Signature file" on the options page and import it on the other side. Importing only adds; it never overwrites or deletes, skips identical items and anything beyond 5, and tells you how many. The exported file contains your signature images and is not encrypted, so keep it as safe as your seal.
+- If you allow the extension in incognito windows, they see the same list, and a signature saved there is kept.
 - To confirm the encryption worked, open the output file and choose "Document Properties" from the Tools menu.
 - The browser does not tell an extension where a local file lives. The first time you save back a PDF from a given folder, the save dialog opens in your default save folder (the desktop if none is set) and you pick the original's folder yourself. After writing, Yinji re-reads the original to confirm it changed; if it did not, you are told and the tab still counts as unsaved. Once a save-back is confirmed, ⌘S for other PDFs in that folder opens the dialog there.
 - The browser empties the file at the moment you confirm replacing it. If something fails afterwards, Yinji writes the previous content back. Keep the tab open until saving finishes.
@@ -102,7 +104,7 @@ Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or th
 | `declarativeNetRequestWithHostAccess` | Redirects PDF URLs to Yinji's viewer, and restores the original Referer when the viewer fetches that same PDF |
 | `webRequest` | Reads the Referer of navigations so PDFs that require it can be fetched; this permission itself never blocks or modifies requests |
 | `webNavigation` | Detects navigations to PDFs and navigation errors |
-| `storage` | Keeps your stamps and signatures, preferences and the optional passwords on your device |
+| `storage` | Keeps your stamps and signatures (`chrome.storage.local`) and the optional passwords on your device; viewer preferences follow your browser's sync setting |
 
 Host access covers http, https and file, because a PDF can be on any website or on your disk and the domains cannot be listed in advance. See the [Privacy Policy](https://yinji.veva.dev/privacy) for the full text.
 

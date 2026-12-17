@@ -1,8 +1,8 @@
 // 「簽章 → 圖片」保留原圖顏色與透明背景：存 PNG，用圖片（stamp）編輯器放到頁面。
 
-const MAX_SIDE = 1024; // 存在 localStorage，過大的圖先縮小。
-// 每枚 dataURL 上限：localStorage 配額約 5M 字元，要放得下 5 枚。
-const MAX_LENGTH = 800_000;
+import { MAX_LENGTH } from "./pdfstamp_signature_storage.js";
+
+const MAX_SIDE = 1024; // 存進已存清單的圖，過大的先縮小（chrome.storage.local 配額 10MB，要放得下 5 枚）。
 
 function toImageData(bitmap) {
   const canvas = document.createElement("canvas");

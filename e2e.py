@@ -38,6 +38,8 @@ MOD = "Meta" if MAC else "Control"  # 存檔、全選的修飾鍵：macOS 是 �
 # 瀏覽器執行檔只拿來開全新暫存設定檔：macOS 預設 Helium（可換成 EGO LITE）；Windows／Linux 必須用 YINJI_BROWSER 指定（Edge、Chrome、Chromium 皆可）
 HELIUM = os.environ.get("YINJI_BROWSER") or ("/Applications/Helium.app/Contents/MacOS/Helium" if MAC else "")
 HERE = Path(__file__).resolve().parent
+# EGO LITE 另給專屬的 ego 服務名稱，測試行程才不會和使用者正開著的 EGO LITE 接在一起（資料目錄本來就各自獨立）。
+BROWSER_ARGS = [f"--ego-server-name=yinji-e2e-{os.getpid()}"] if "ego" in Path(HELIUM).name else []
 SHOTS = HERE / "e2e-shots"
 results = []
 PROCESSES = []  # launch_process 啟動的瀏覽器
@@ -272,7 +274,7 @@ def launch(pw, profile, extension=None, *extra):
             executable_path=HELIUM,
             headless=True,
             viewport={"width": 1280, "height": 900},
-            args=[f"--load-extension={extension}", f"--disable-extensions-except={extension}", *extra],
+            args=[f"--load-extension={extension}", f"--disable-extensions-except={extension}", *BROWSER_ARGS, *extra],
             ignore_default_args=["--disable-extensions"],
         )
     process, browser = launch_process(pw, profile, "--window-size=1280,900", *extra, extension=extension)
@@ -362,7 +364,7 @@ def launch_process(pw, profile, *extra, extension=None):
     process = BrowserProcess(
         [HELIUM, "--headless=new", "--use-mock-keychain", "--remote-debugging-port=0",
          f"--user-data-dir={profile}", f"--load-extension={extension or EXTENSION}",
-         f"--disable-extensions-except={extension or EXTENSION}", *extra],
+         f"--disable-extensions-except={extension or EXTENSION}", *BROWSER_ARGS, *extra],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=sys.platform != "win32",
     )
@@ -2104,18 +2106,18 @@ def language_mixed_tests(pw, work):
 # ---- 下拉面板點外部收合、大圖章與儲存空間占滿 ----
 
 EDITOR_PANELS = ("Signature", "Highlight", "FreeText", "Ink", "Stamp")
-STORED_SIGNATURES = "() => Object.values(JSON.parse(localStorage.getItem('pdfjs.signature') || '{}'))"
-# 把 localStorage 塞到只剩不到 1000 字元，模擬舊的大章占滿配額。
-FILL_STORAGE = """() => {
+STORED_SIGNATURES = "() => chrome.storage.local.get('yinjiSignatures').then(v => (v.yinjiSignatures ?? []).map(([, d]) => d))"
+# 把 chrome.storage.local 的 10MB 配額塞到只剩不到 1000 位元組，模擬真的寫不進去。
+FILL_STORAGE = """async () => {
   let text = "";
-  for (let size = 1 << 22; size >= 1000; size >>= 1) {
-    try { localStorage.setItem("e2e-filler", text + "x".repeat(size)); text += "x".repeat(size); } catch {}
+  for (let size = 1 << 23; size >= 1000; size >>= 1) {
+    try { await chrome.storage.local.set({ e2eFiller: text + "x".repeat(size) }); text += "x".repeat(size); } catch {}
   }
 }"""
 
 
 def make_big_seal(path):
-    """1600×1600 雜訊、四周透明：PNG 幾乎壓不下去，不縮小就塞不進 localStorage。"""
+    """1600×1600 雜訊、四周透明：PNG 幾乎壓不下去，不縮小就超過每枚上限。"""
     image = Image.frombytes("RGBA", (1600, 1600), os.urandom(1600 * 1600 * 4))
     alpha = Image.new("L", image.size, 0)
     ImageDraw.Draw(alpha).rectangle((200, 200, 1399, 1399), fill=255)
@@ -2228,7 +2230,7 @@ def menu_tests(pw, work):
         shutil.copy(big, copy)
         add_image(page, copy)
         page.wait_for_timeout(1500)
-    lengths = page.evaluate(f"({STORED_SIGNATURES})().map(s => s.imageData.length)")
+    lengths = page.evaluate(f"({STORED_SIGNATURES})().then(a => a.map(s => s.imageData.length))")
     check("大圖章 5 枚都存得下（每枚 ≤800,000 字元）", len(lengths) == 5 and max(lengths) <= 800_000 and not dialogs,
           f"{lengths} {dialogs}")
     page.close()
@@ -2245,7 +2247,7 @@ def menu_tests(pw, work):
         saved = Image.open(io.BytesIO(base64.b64decode(stored[0]["imageData"].split(",", 1)[1]))).convert("RGBA")
         check("縮小後的章保留透明邊與不透明內容",
               saved.getpixel((0, 0))[3] == 0 and saved.getpixel((saved.width // 2, saved.height // 2))[3] == 255, str(saved.size))
-    page.evaluate("localStorage.removeItem('pdfjs.signature')")
+    page.evaluate("chrome.storage.local.remove('yinjiSignatures')")
     page.close()
 
     # 配額占滿：不留半套、章照樣放上、有提示、之後仍可操作。
@@ -2281,12 +2283,481 @@ def menu_tests(pw, work):
           and page.locator(".toolbarAddSignatureButton").count() == 1, f"{alerts} {errors}")
     if not page.is_visible("#editorSignatureParamsToolbar"):
         page.click("#editorSignatureButton")
+    page.once("dialog", lambda d: d.accept())
     page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.click()
     page.wait_for_timeout(500)
     check("配額占滿後仍可刪除已存的章", not page.evaluate(STORED_SIGNATURES) and not errors, str(errors))
-    page.evaluate("localStorage.removeItem('e2e-filler')")
+    page.evaluate("chrome.storage.local.remove('e2eFiller')")
     page.close()
     context.close()
+
+
+# ---------------------------------------------------------------------------
+# signature-persist：已存簽章在重開、升級、當掉、寫入失敗、匯出匯入之後都不能掉。
+# ---------------------------------------------------------------------------
+STORE_KEY = "yinjiSignatures"
+
+
+def make_mark(path, index, side=512):
+    """每個 index 內容都不同的章。"""
+    image = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((8, 8, side - 9, side - 9), outline=(150, 20 + index * 25, 20, 255), width=20 + index * 3)
+    draw.rectangle((100 + index * 20, 200, 180 + index * 20, 300), fill=(28, 35, 76, 255))
+    image.save(path)
+
+
+def signature_count(page):
+    """打開簽章面板，回傳清單裡的章數。"""
+    if page.is_visible("#addSignatureDialog"):
+        page.click("#addSignatureCancelButton")
+    if not page.is_visible("#editorSignatureParamsToolbar"):
+        page.click("#editorSignatureButton")
+    page.wait_for_timeout(1500)
+    if page.is_visible("#addSignatureDialog"):
+        page.click("#addSignatureCancelButton")
+    return page.locator(".toolbarAddSignatureButton").count()
+
+
+def add_saved(page, path):
+    before = page.locator(".stampEditor canvas").count()
+    add_image(page, path)
+    page.wait_for_function("n => document.querySelectorAll('.stampEditor canvas').length > n", arg=before)
+    page.wait_for_timeout(800)
+
+
+def add_typed(page, text):
+    signature_count(page)
+    if not page.is_visible("#editorSignatureParamsToolbar"):
+        page.click("#editorSignatureButton")
+    page.click("#editorSignatureAddSignature")
+    page.click("#addSignatureTypeButton")
+    page.fill("#addSignatureTypeInput", text)
+    page.click("#addSignatureAddButton")
+    page.wait_for_timeout(1500)
+
+
+def delete_first(page, accept):
+    """按清單第一個刪除鈕；回傳出現過的確認框文字。"""
+    signature_count(page)
+    if not page.is_visible("#editorSignatureParamsToolbar"):
+        page.click("#editorSignatureButton")
+    seen = []
+
+    def answer(dialog):
+        seen.append(dialog.message)
+        dialog.accept() if accept else dialog.dismiss()
+
+    page.on("dialog", answer)
+    page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.click()
+    page.wait_for_timeout(1000)
+    page.remove_listener("dialog", answer)
+    return seen
+
+
+def old_packages():
+    return [p for p in (HERE / "store-dist" / f"yinji-{v}.zip" for v in ("6.5.346.408", "6.5.349.600")) if p.is_file()]
+
+
+def options_page(context):
+    page = context.new_page()
+    page.goto(f"chrome-extension://{ID}/options/options.html")
+    return page
+
+
+def stored(page):
+    return page.evaluate(f"chrome.storage.local.get('{STORE_KEY}').then(v => (v.{STORE_KEY} ?? []).map(([, d]) => d))")
+
+
+def import_file(page, path):
+    page.evaluate("document.getElementById('yinji-sig-status').textContent = ''")
+    page.set_input_files("#yinji-sig-import-file", str(path))
+    page.wait_for_function("() => document.getElementById('yinji-sig-status').textContent !== ''", timeout=15000)
+    return page.inner_text("#yinji-sig-status")
+
+
+def message(page, key, *values):
+    return page.evaluate("([k, v]) => chrome.i18n.getMessage(k, v)", [key, [str(x) for x in values]])
+
+
+REJECT_SET = "() => { chrome.storage.local.set = () => Promise.reject(new Error('QUOTA_BYTES quota exceeded')); }"
+
+
+def enlarge(url, extra):
+    """在 PNG 後面補 extra 個位元組再重新編碼。不能直接在 dataURL 後面接字元：原本以 = 結尾時會變成不合法的 base64。"""
+    head, data = url.split(",", 1)
+    return head + "," + base64.b64encode(base64.b64decode(data) + bytes(extra)).decode()
+
+
+def persist_tests(pw, work):
+    pdf = work / "簽章.pdf"
+    make_pdf(pdf)
+    marks = []
+    for index in range(8):
+        marks.append(work / f"章{index}.png")
+        make_mark(marks[-1], index)
+
+    def fresh(name, extension=None):
+        context = launch(pw, str(work / name), extension)
+        allow_file_access(context)
+        return context
+
+    def t1():
+        context = fresh("p1")
+        add_saved(open_pdf(context, pdf), marks[0])
+        context.close()
+        context = launch(pw, str(work / "p1"))
+        count = signature_count(open_pdf(context, pdf))
+        check("T1 完整關閉瀏覽器再開：章仍在", count == 1, str(count))
+        context.close()
+
+    def unpack_old(package, fixed):
+        """舊版上架包解到固定路徑、加回開發版 key（擴充 ID 與新版相同）。"""
+        key = json.loads((Path(EXTENSION) / "manifest.json").read_text(encoding="utf-8"))["key"]
+        shutil.unpack_archive(str(package), str(fixed))
+        manifest = json.loads((fixed / "manifest.json").read_text(encoding="utf-8"))
+        manifest["key"] = key
+        (fixed / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    def replace_with_new(fixed):
+        shutil.rmtree(fixed)
+        shutil.copytree(EXTENSION, fixed)
+
+    def upgrade(package):
+        label = f"T2 {package.stem} → 新版"
+        fixed = work / f"ext-{package.stem}"
+        unpack_old(package, fixed)
+        profile = f"p2-{package.stem}"
+        context = fresh(profile, str(fixed))
+        page = open_pdf(context, pdf)
+        add_saved(page, marks[0])
+        add_typed(page, "Upgrade Test")
+        count = signature_count(open_pdf(context, pdf))
+        check(f"{label}：舊版存了 2 枚", count == 2, str(count))
+        page = open_pdf(context, pdf)
+        old = json.loads(page.evaluate("localStorage.getItem('pdfjs.signature')"))
+        context.close()
+        replace_with_new(fixed)
+        for turn in ("第一次重開", "第二次重開"):
+            context = launch(pw, str(work / profile), str(fixed))
+            page = open_pdf(context, pdf)
+            count = signature_count(page)
+            log = page.evaluate("JSON.parse(localStorage.getItem('yinji.signatureLog') || '[]').map(e => e.action)")
+            version = page.evaluate("chrome.runtime.getManifest().version")
+            check(f"{label}：{turn} 2 枚都在、只遷移一次", count == 2 and log.count("migrate") == 1,
+                  f"{count} {log} {version}")
+            entries = page.evaluate(f"chrome.storage.local.get('{STORE_KEY}').then(v => v.{STORE_KEY})")
+            check(f"{label}：{turn} 新儲存的識別碼、順序、內容與舊 JSON 完全一致",
+                  entries == [list(item) for item in old.items()], f"{len(entries or [])}／{len(old)}")
+            context.close()
+        context = launch(pw, str(work / profile), str(fixed))
+        page = open_pdf(context, pdf)
+        delete_first(page, True)
+        delete_first(page, True)
+        context.close()
+        context = launch(pw, str(work / profile), str(fixed))
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        check(f"{label}：刪光後不從舊值復活、舊值保留",
+              count == 0 and page.evaluate("!!localStorage.getItem('pdfjs.signature')"), str(count))
+        context.close()
+
+    def t2():
+        check("T2 兩個舊版上架包都在 store-dist/", len(old_packages()) == 2, str([p.name for p in old_packages()]))
+        for package in old_packages():
+            upgrade(package)
+
+    def t2_seed():
+        context = fresh("p2seed")
+        page = open_pdf(context, pdf)
+        old = json.dumps({"a": {"description": "舊章", "imageData": "data:image/png;base64," +
+                                base64.b64encode(marks[0].read_bytes()).decode()}})
+        page.evaluate("v => localStorage.setItem('pdfjs.signature', v)", old)
+        page.close()
+        for turn in ("第一次", "第二次"):
+            page = open_pdf(context, pdf)
+            count = signature_count(page)
+            data = stored(page)
+            check(f"T2 舊 localStorage 遷移（{turn}載入）：1 枚、舊值保留",
+                  count == 1 and len(data) == 1 and page.evaluate("localStorage.getItem('pdfjs.signature')") == old,
+                  f"{count} {len(data)}")
+            page.close()
+        context.close()
+
+    def t3():
+        profile = str(work / "p3")
+        fresh("p3").close()
+        big = []
+        for index in range(5):
+            big.append(work / f"大{index}.png")
+            make_big_seal(big[-1])
+        process, browser = launch_process(pw, profile)
+        page = open_pdf(browser.contexts[0], pdf)
+        started = time.monotonic()
+        for path in big:
+            add_saved(page, path)
+        spent = time.monotonic() - started
+        shown = signature_count(page)
+        time.sleep(10)
+        process.kill()  # 只有自己啟動的這一棵行程
+        process.wait(timeout=30)
+        process, browser = launch_process(pw, profile)
+        count = signature_count(open_pdf(browser.contexts[0], pdf))
+        check("T3 連存 5 枚大章、10 秒後 kill -9：重開仍全部在", shown == 5 and count == 5,
+              f"存了 {shown}（{spent:.0f} 秒）、重開剩 {count}")
+        process.stop()
+
+    def t4():
+        context = fresh("p4")
+        page = open_pdf(context, pdf)
+        add_saved(page, marks[0])
+        page.evaluate(REJECT_SET)
+        add_saved(page, marks[1])
+        alerts = page.evaluate("window.__alerts")
+        count = signature_count(page)
+        stamps = page.locator(".stampEditor canvas").count()
+        check("T4 寫入失敗：有提示、清單不留該筆、章仍放到頁面",
+              alerts == [message(page, "signatureNotSaved")] and count == 1 and stamps == 2,
+              f"{alerts} 清單={count} 頁面上={stamps}")
+        page.evaluate("window.__alerts.length = 0")
+        delete_first(page, True)
+        alerts = page.evaluate("window.__alerts")
+        count = signature_count(page)
+        check("T4 刪除失敗：有提示、清單仍有該筆",
+              alerts == [message(page, "signatureNotDeleted")] and count == 1, f"{alerts} 清單={count}")
+        context.close()
+
+    def t5():
+        context = fresh("p5")
+        first, second = open_pdf(context, pdf), open_pdf(context, pdf)
+        signature_count(first), signature_count(second)
+        first.bring_to_front()
+        add_saved(first, marks[0])
+        second.bring_to_front()
+        second.wait_for_timeout(1000)
+        live = signature_count(second)
+        add_saved(second, marks[1])
+        first.bring_to_front()
+        counts = signature_count(first), signature_count(second), signature_count(open_pdf(context, pdf))
+        check("T5 兩分頁先後新增：兩枚都在、另一分頁即時更新且不重複", live == 1 and counts == (2, 2, 2), f"{live} {counts}")
+        context.close()
+
+    def t6():
+        context = fresh("p6")
+        page = open_pdf(context, pdf)
+        add_saved(page, marks[0])
+        asked = delete_first(page, False)
+        count = signature_count(page)
+        check("T6 刪除：有確認框，取消不刪", asked == [message(page, "signatureDeleteConfirm")] and count == 1, f"{asked} {count}")
+        delete_first(page, True)
+        count = signature_count(page)
+        again = signature_count(open_pdf(context, pdf))
+        check("T6 刪除：確認才刪，重開分頁也沒有", count == 0 and again == 0, f"{count} {again}")
+        context.close()
+
+    def t7():
+        context = fresh("p7")
+        page = open_pdf(context, pdf)
+        page.evaluate("localStorage.setItem('pdfjs.signature', '{壞掉')")
+        page.close()
+        page = open_pdf(context, pdf)
+        add_saved(page, marks[0])
+        kept = page.evaluate("localStorage.getItem('pdfjs.signature')")
+        count = signature_count(open_pdf(context, pdf))
+        check("T7 舊資料是壞 JSON：不覆寫不刪舊值、新章可用", kept == "{壞掉" and count == 1, f"{kept[:40]!r} {count}")
+        context.close()
+
+    def lost():
+        context = fresh("p8")
+        page = open_pdf(context, pdf)
+        add_saved(page, marks[0])
+        page.evaluate(f"chrome.storage.local.remove('{STORE_KEY}')")
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        entries = page.evaluate("JSON.parse(localStorage.getItem('yinji.signatureLog') || '[]')")
+        check("變更紀錄：清單無故變空時記一筆 lost，不含圖與檔名",
+              count == 0 and [e["action"] for e in entries] == ["add", "lost"]
+              and set(entries[0]) == {"time", "action", "count", "version", "incognito"}, str(entries))
+        context.close()
+
+    def transfer():
+        source = fresh("x1")
+        page = open_pdf(source, pdf)
+        add_saved(page, marks[0])
+        add_typed(page, "Export Test")
+        options = options_page(source)
+        with options.expect_download() as download:
+            options.click("#yinji-sig-export")
+        exported = work / "簽章檔.json"
+        download.value.save_as(str(exported))
+        original = stored(options)
+        data = json.loads(exported.read_text(encoding="utf-8"))
+        check("匯出：JSON 含格式版本與全部簽章",
+              data.get("version") == 1 and data.get("signatures") == original and len(original) == 2,
+              f"{data.get('format')} {len(data.get('signatures', []))}")
+        source.close()
+
+        target = fresh("x2")
+        options = options_page(target)
+        shown = import_file(options, exported)
+        check("匯入到全新資料目錄：內容一致",
+              stored(options) == original and shown == message(options, "sigImported", 2, 0, 0), shown)
+        count = signature_count(open_pdf(target, pdf))
+        check("匯入到全新資料目錄：檢視器清單看得到 2 枚", count == 2, str(count))
+        shown = import_file(options, exported)
+        check("重複匯入不重複", stored(options) == original and shown == message(options, "sigImported", 0, 2, 0), shown)
+        target.close()
+
+        target = fresh("x3")
+        add_saved(open_pdf(target, pdf), marks[1])
+        options = options_page(target)
+        own = stored(options)
+        shown = import_file(options, exported)
+        check("匯入不覆蓋、不刪除既有簽章", stored(options) == own + original, shown)
+
+        def png(path):
+            return {"description": path.stem, "imageData": "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()}
+
+        def write(name, payload):
+            path = work / name
+            path.write_text(payload if isinstance(payload, str) else json.dumps(payload), encoding="utf-8")
+            return path
+
+        def pack(entries, version=1):
+            return {"format": "yinji-signatures", "version": version, "signatures": entries}
+
+        before = stored(options)
+        good = png(marks[5])
+        bad = {
+            "不是 JSON": "{壞掉",
+            "版本不認得": pack([good], 2),
+            "不是印記的檔案": {"signatures": [good]},
+            "不是 PNG 的 data URL": pack([good, {"description": "x", "imageData": "data:image/svg+xml;base64,PHN2Zz4="}]),
+            "網址": pack([{"description": "x", "imageData": "https://example.invalid/a.png"}]),
+            "PNG 內容是壞的": pack([good, {"description": "x", "imageData": "data:image/png;base64,QUJD"}]),
+            "筆跡資料是壞的": pack([good, {"description": "x", "signatureData": "QUJD"}]),
+            "單枚超過上限": pack([{"description": "x", "imageData": enlarge(good["imageData"], 4_500_000)}]),
+        }
+        for label, payload in bad.items():
+            shown = import_file(options, write("壞.json", payload))
+            check(f"壞檔（{label}）：顯示錯誤、清單不變",
+                  shown == message(options, "sigImportBad") and stored(options) == before, shown)
+        shown = import_file(options, write("多.json", pack([png(marks[i]) for i in range(2, 8)])))
+        check("超過 5 枚：放得下的才加、告知加了幾枚略過幾枚",
+              len(stored(options)) == 5 and stored(options)[:3] == before
+              and shown == message(options, "sigImported", 2, 0, 4), shown)
+        options.evaluate(f"chrome.storage.local.set({{ {STORE_KEY}: [] }})")
+        options.evaluate(REJECT_SET)
+        shown = import_file(options, exported)
+        check("匯入寫入失敗：看得到、清單不變",
+              shown == message(options, "sigImportFailed") and stored(options) == [], shown)
+        target.close()
+
+    def big_old():
+        """上架中的 408 圖片章只限最長邊、沒有長度上限：遷移後匯出的檔要匯得回來。"""
+        package = HERE / "store-dist" / "yinji-6.5.346.408.zip"
+        fixed = work / "ext-big"
+        unpack_old(package, fixed)
+        big = work / "舊版大章.png"
+        make_big_seal(big)
+        context = fresh("p9", str(fixed))
+        page = open_pdf(context, pdf)
+        add_saved(page, big)
+        length = page.evaluate("Object.values(JSON.parse(localStorage.getItem('pdfjs.signature')))[0].imageData.length")
+        context.close()
+        check("舊版 408 可存超過 800,000 字元的章", length > 800_000, str(length))
+        replace_with_new(fixed)
+        context = launch(pw, str(work / "p9"), str(fixed))
+        signature_count(open_pdf(context, pdf))
+        options = options_page(context)
+        original = stored(options)
+        with options.expect_download() as download:
+            options.click("#yinji-sig-export")
+        exported = work / "大章簽章檔.json"
+        download.value.save_as(str(exported))
+        context.close()
+        context = fresh("p10")
+        options = options_page(context)
+        shown = import_file(options, exported)
+        check("舊版大章：升級→匯出→全新資料目錄匯入，內容一致",
+              len(original) == 1 and stored(options) == original and shown == message(options, "sigImported", 1, 0, 0),
+              f"{length} {shown}")
+        # 五枚大章的檔案不算壞檔：超過儲存配額時是寫入失敗的訊息，清單不變。
+        one = original[0]
+        five = work / "五枚大章.json"
+        five.write_text(json.dumps({"format": "yinji-signatures", "version": 1, "signatures": [
+            {**one, "imageData": enlarge(one["imageData"], 2_250_000 + 3 * i)} for i in range(5)
+        ]}), encoding="utf-8")
+        options.evaluate(f"chrome.storage.local.set({{ {STORE_KEY}: [] }})")
+        shown = import_file(options, five)
+        check("五枚大章超過配額：寫入失敗訊息、清單不變",
+              shown == message(options, "sigImportFailed") and stored(options) == [], shown)
+        context.close()
+
+    def long_description():
+        context = fresh("p11")
+        options = options_page(context)
+        data = "data:image/png;base64," + base64.b64encode(marks[0].read_bytes()).decode()
+        path = work / "長說明.json"
+        path.write_text(json.dumps({"format": "yinji-signatures", "version": 1,
+                                    "signatures": [{"description": "字" * 5000, "imageData": data}]}), encoding="utf-8")
+        shown = import_file(options, path)
+        lengths = [len(item["description"]) for item in stored(options)]
+        check("匯入的說明超過 1000 字元：截短後收下", lengths == [1000] and shown == message(options, "sigImported", 1, 0, 0),
+              f"{lengths} {shown}")
+        context.close()
+
+    def embedded():
+        """升級後先開的是嵌在網頁裡的檢視器：舊章照樣遷移、內容一致。"""
+        site = work / "embed-site"
+        site.mkdir()
+        make_pdf(site / "a.pdf")
+        (site / "i.html").write_text('<iframe src="a.pdf" width="1100" height="700"></iframe>')
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+        server = QuietServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(site)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def open_frame(context):
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/i.html")
+            for _ in range(150):
+                frame = next((f for f in page.frames if f.url.startswith(f"chrome-extension://{ID}/")), None)
+                if frame:
+                    break
+                page.wait_for_timeout(200)
+            frame.wait_for_selector(".textLayer span", timeout=LOAD_WAIT_MS)
+            return page, frame
+
+        context = fresh("p12")
+        data = "data:image/png;base64," + base64.b64encode(marks[0].read_bytes()).decode()
+        old = {"old": {"description": "舊章", "imageData": data}}
+        top = open_pdf(context, pdf)
+        top.evaluate("v => localStorage.setItem('pdfjs.signature', v)", json.dumps(old))
+        top.close()
+        page, frame = open_frame(context)
+        count = signature_count(frame)
+        entries = frame.evaluate(f"chrome.storage.local.get('{STORE_KEY}').then(v => v.{STORE_KEY} ?? [])")
+        check("嵌在網頁裡的檢視器先開：舊章照樣遷移、內容一致",
+              count == 1 and entries == [list(item) for item in old.items()], f"{count} {len(entries)}")
+        page.close()
+        top = open_pdf(context, pdf)
+        count = signature_count(top)
+        check("之後最上層頁面看到同一份、不重複", count == 1 and len(stored(top)) == 1, str(count))
+        top.close()
+        server.shutdown()
+        context.close()
+
+    for test in (t1, t2, t2_seed, t3, t4, t5, t6, t7, lost, transfer, big_old, long_description, embedded):
+        try:
+            test()
+        except Exception as reason:
+            check(f"signature-persist {test.__name__} 執行中斷", False, str(reason).splitlines()[0][:300])
+            for process in PROCESSES:
+                process.stop()
 
 
 def run_groups(pw, work, names):
@@ -2547,6 +3018,7 @@ def main_flow(pw, work):
     if not page.is_visible(".toolbarAddSignatureButton >> nth=0"):
         open_list(page)
     count = page.locator(".toolbarAddSignatureButton").count()
+    page.once("dialog", lambda d: d.accept())
     page.locator(".toolbarAddSignatureButtonContainer .deleteButton").last.click()
     time.sleep(1)
     check("清單項目可刪除", page.locator(".toolbarAddSignatureButton").count() == count - 1,
@@ -2640,7 +3112,7 @@ def main(work):
     SHOTS.mkdir(exist_ok=True)
     with sync_playwright() as pw:
         main_flow(pw, work)
-        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
+        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "signature-persist", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
     print_timings()
     print(f"結果：{sum(results)}/{len(results)} PASS")
     return 0 if all(results) else 1
@@ -2649,17 +3121,19 @@ def main(work):
 GROUP_FUNCTIONS = {
     "source": source_tests, "encrypt": encrypt_tests, "overwrite": overwrite_group, "ink": ink_tests,
     "cleanup": cleanup_tests, "update": update_tests, "access": file_access_tests,
-    "menus": menu_tests,
+    "menus": menu_tests, "signature-persist": persist_tests,
 }
 COLD_STARTS = 5  # 預設流程的冷啟動次數；--cold-starts N 可拉高（統計驗證用 40 以上）
 # 互相獨立、各用自己的暫存設定檔與連接埠的群組；每組一個行程平行跑。耗時最長的排前面。
 PARALLEL_GROUPS = [
     ["encrypt", "overwrite"], ["main"], ["cold_starts"], ["source"],
+    ["signature-persist"],
     ["ink", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
 ]
 if sys.platform == "win32":  # Windows（Edge）：5 個行程，各組耗時接近（encrypt 與 overwrite 拆開、source 與 overwrite 同一行程）
     PARALLEL_GROUPS = [
         ["encrypt"], ["main"], ["overwrite", "source"], ["cold_starts", "ink"],
+        ["signature-persist"],
         ["cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
     ]
 

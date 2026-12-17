@@ -351,6 +351,36 @@
   "message": "未偵測到"
  },
  "signatureNotSaved": {
-  "message": "這枚沒有存起來：瀏覽器存放簽章的空間已滿。它仍會放到頁面上。要保存的話，請先刪除一枚已存的簽章，再重新加入。"
+  "message": "這枚沒有存起來：已存滿 5 枚，或瀏覽器寫入失敗。它仍會放到頁面上。要保存的話，請先刪除一枚已存的簽章，再重新加入。"
+ },
+ "sigHeading": {
+  "message": "簽章檔"
+ },
+ "sigIntro": {
+  "message": "換瀏覽器或電腦時，用這個把簽章帶過去。匯出的檔案裡有你的簽章圖，而且沒有加密，請像印章一樣保管。"
+ },
+ "sigExport": {
+  "message": "匯出簽章檔"
+ },
+ "sigImport": {
+  "message": "匯入簽章檔"
+ },
+ "sigExportEmpty": {
+  "message": "目前沒有已存的簽章。"
+ },
+ "sigImported": {
+  "message": "已加入 $1 枚；已經有而略過 $2 枚；超過 5 枚上限而略過 $3 枚。"
+ },
+ "sigImportBad": {
+  "message": "這個檔案不是可用的印記簽章檔，清單沒有變動。"
+ },
+ "sigImportFailed": {
+  "message": "沒有匯入：寫入失敗，清單沒有變動。"
+ },
+ "signatureDeleteConfirm": {
+  "message": "刪除這枚已存的簽章？刪除後無法復原。"
+ },
+ "signatureNotDeleted": {
+  "message": "沒有刪除：寫入失敗，這枚仍在清單裡。"
  }
 }
