@@ -3,7 +3,7 @@
   "message": "Yinji 印記：PDF 押印・署名・暗号化"
  },
  "appDescription": {
-  "message": "ブラウザーで PDF に押印・署名して、元のファイルにそのまま保存。印刷のみ許可する AES-256 暗号化 PDF としても保存できます。処理はすべて端末内で行います。"
+  "message": "ブラウザーで PDF に押印・署名して上書き保存。紙の写真を補正して PDF のページにでき、印刷のみ許可する AES-256 暗号化 PDF としても保存できます。処理はすべて端末内で行います。"
  },
  "optionsTitle": {
   "message": "Yinji のオプション"
@@ -138,7 +138,7 @@
   "message": "実際のサイズ"
  },
  "opt_defaultZoomValue_page_fit": {
-  "message": "ページのサイズに合わせる"
+  "message": "ページ全体"
  },
  "opt_defaultZoomValue_page_width": {
   "message": "幅に合わせる"
@@ -382,5 +382,86 @@
  },
  "signatureNotDeleted": {
   "message": "保存に失敗したため、削除できませんでした。署名は一覧に残っています。"
- }
+ },
+ "scanLink": {
+  "message": "写真または PDF を開く"
+ },
+ "scanPick": {
+  "message": "ここにファイルをドロップ。処理はお使いのパソコン内で行います。"
+ },
+ "scanDecodeError": {
+  "message": "この画像は開けません。JPG、PNG、WebP を使ってください（iPhone の HEIC は先に JPG に変換してください）。"
+ },
+ "scanRotate": {
+  "message": "回転"
+ },
+ "scanShadow": {
+  "message": "影を除去"
+ },
+ "scanOriginal": {
+  "message": "四隅をドラッグして紙に合わせてください"
+ },
+ "scanSource": {
+  "message": "元の写真"
+ },
+ "scanResult": {
+  "message": "結果"
+ },
+ "scanCorner": {
+  "message": "角をドラッグ"
+ },
+ "scanBadQuad": {
+  "message": "四隅が四角形になっていません。調整してください。"
+ },
+ "scanSuffix": {
+  "message": "-スキャン"
+ },
+ "toolbarInsert": {
+  "message": "ページを挿入"
+ },
+ "toolbarOpen": {
+  "message": "開く"
+ },
+ "pdfEncrypted": {
+  "message": "その PDF は暗号化されているため、挿入しませんでした。"
+ },
+ "pdfBad": {
+  "message": "その PDF を開けないため、挿入しませんでした。"
+ },
+ "photoCreate": {
+  "message": "PDF を作成"
+ },
+ "photoInsert": {
+  "message": "次のページに挿入"
+ },
+ "photoCancel": {
+  "message": "キャンセル"
+ },
+ "photoProcessing": {
+  "message": "処理中…"
+ },
+ "photoEncrypted": {
+  "message": "この PDF は暗号化されているため、ページを挿入できません（結合すると暗号化が失われます）。"
+ },
+ "photoSigned": {
+  "message": "この PDF には電子署名があります。ページを挿入すると署名は無効になります。続行しますか？"
+ },
+ "photoSignedInsert": {
+  "message": "挿入する PDF には電子署名があります。挿入するとその署名は無効になります。続行しますか？"
+ },
+ "textImageFailed": {
+  "message": "テキスト注釈を描画できないため、変更を含まない元のファイルをダウンロードしました。タブをいくつか閉じてから、もう一度保存してください。"
+ },
+ "photoFailed": {
+  "message": "写真を追加できませんでした。"
+ },
+  "blankTitle": { "message": "PDF または写真を開く" },
+  "blankDrop": { "message": "ドロップして開く" },
+  "photoTitle": { "message": "写真を補正" },
+  "scanColor": { "message": "元の色" },
+  "sheetTitle": { "message": "署名と印鑑" },
+  "sheetManage": { "message": "管理" },
+  "sheetDone": { "message": "完了" },
+  "sheetHint": { "message": "クリックすると現在のページに配置します。ドラッグで位置と大きさを調整できます。" },
+  "moreZoom": { "message": "ズーム" }
 }

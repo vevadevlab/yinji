@@ -193,7 +193,8 @@ async function pdfStampSave(app) {
     app._pdfStampSavedHash = null;
     await app.pdfScriptingManager.dispatchWillSave();
     const { hash } = annotationStorage.serializable;
-    const data = await pdfDocument.saveDocument();
+    // 沒有章與表單值時（例如只加了照片頁）直接取目前文件的位元組。
+    const data = await (annotationStorage.size > 0 ? pdfDocument.saveDocument() : pdfDocument.getData());
     writable = await handle.createWritable();
     await writable.write(data);
     await writable.close();
@@ -209,6 +210,7 @@ async function pdfStampSave(app) {
     rememberFolderFile(source, handle);
     annotationStorage.resetModified();
     app._pdfStampSavedHash = hash;
+    delete app._mergedDocumentNeedsSaving;
     watchEdits(app);
     await app.pdfScriptingManager.dispatchDidSave();
   } catch (reason) {

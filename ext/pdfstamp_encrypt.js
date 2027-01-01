@@ -182,17 +182,32 @@ function askPassword(ownerPassword) {
       form.append(element);
       return element;
     };
+    add("div", { className: "yj-lock" }).setAttribute("aria-hidden", "true");
     add("h3", { textContent: t("promptTitle") });
     add("p", { id: "pdfstampPromptWarning", textContent: t("warnPrompt") });
+    add("label", { htmlFor: "pdfstampPw1", textContent: t("promptPassword") });
     const first = add("input", { type: "password", id: "pdfstampPw1", autocomplete: "off" });
-    first.setAttribute("aria-label", t("promptPassword"));
-    first.placeholder = t("promptPassword");
+    add("label", { htmlFor: "pdfstampPw2", textContent: t("promptConfirm") });
     const second = add("input", { type: "password", id: "pdfstampPw2", autocomplete: "off" });
-    second.setAttribute("aria-label", t("promptConfirm"));
-    second.placeholder = t("promptConfirm");
     const problem = add("p", { id: "pdfstampPromptError", role: "alert" });
-    const ok = add("button", { type: "submit", id: "pdfstampPromptOk", textContent: t("promptOk") });
-    const cancel = add("button", { type: "button", id: "pdfstampPromptCancel", textContent: t("promptCancel") });
+    // 錯誤寫在出錯的欄位下方。
+    const fail = (field, key) => {
+      for (const input of [first, second]) {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+      }
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", problem.id);
+      field.after(problem);
+      problem.textContent = t(key);
+      field.focus();
+    };
+    const actions = add("div", { className: "yj-actions" });
+    const cancel = Object.assign(document.createElement("button"),
+      { type: "button", id: "pdfstampPromptCancel", textContent: t("promptCancel") });
+    const ok = Object.assign(document.createElement("button"),
+      { type: "submit", id: "pdfstampPromptOk", textContent: t("promptOk") });
+    actions.append(ok, cancel);
     dialog.append(form);
     document.body.append(dialog);
     let result = null;
@@ -200,11 +215,11 @@ function askPassword(ownerPassword) {
       event.preventDefault();
       const entered = first.value.normalize("NFKC");
       if (!entered || entered !== second.value.normalize("NFKC")) {
-        problem.textContent = t(entered ? "promptMismatch" : "promptEmpty");
+        fail(entered ? second : first, entered ? "promptMismatch" : "promptEmpty");
         return;
       }
       if (isOwnerPassword(entered, ownerPassword)) {
-        problem.textContent = t("errSamePassword");
+        fail(first, "errSamePassword");
         return;
       }
       result = entered;
@@ -285,7 +300,8 @@ async function pdfStampEncryptSave(app) {
     }
     const pages = pdfDocument.numPages;
     const { hash } = pdfDocument.annotationStorage.serializable; // 寫出的是這一版；之後的改動仍算未存
-    const data = await inStage("E3", () => pdfDocument.saveDocument());
+    // 沒有章與表單值時（例如剛併入照片頁）直接取目前文件的位元組。
+    const data = await inStage("E3", () => (pdfDocument.annotationStorage.size > 0 ? pdfDocument.saveDocument() : pdfDocument.getData()));
     const args = [
       "/in.pdf",
       "--flatten-annotations=print",

@@ -1,0 +1,847 @@
+/* 印記 Yinji：檢視器外觀（工具列、下拉面板、選單、密碼與加密對話框）。patch.py 接在 viewer.css 後面。
+   只覆寫樣式：按鈕與 id 全保留、不搬動 HTML。依賴的 id 列在 patch.py 的 THEME_IDS，建置後檢查確認仍在。
+   高對比模式（forced-colors）沿用上游配色。 */
+
+:root {
+  --yj-primary: #0071e3;
+  --yj-primary-hover: #0077ed;
+  --yj-tint-text: light-dark(#0066cc, #6cb6ff);
+  --yj-label2: light-dark(#6e6e73, #98989d);
+  --yj-group: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.07));
+  --yj-glass: light-dark(rgb(255 255 255 / 0.82), rgb(44 44 46 / 0.82));
+  --yj-thick: light-dark(rgb(255 255 255 / 0.94), rgb(44 44 46 / 0.94));
+  --yj-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Microsoft JhengHei UI", sans-serif;
+  --yj-fill: rgb(118 118 128 / 0.18);
+  --yj-error: light-dark(#c4001a, #ff6961);
+  --yj-fill-hover: rgb(118 118 128 / 0.34);
+  --yj-line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.09));
+  --yj-surface: light-dark(#fff, #2c2c2e);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --yj-glass: var(--yj-surface);
+    --yj-thick: var(--yj-surface);
+  }
+}
+
+@media (forced-colors: none) {
+  :root {
+    --toolbar-height: 56px;
+    --toolbar-vertical-padding: 6px;
+    --toolbar-horizontal-padding: 8px;
+    --toolbar-icon-opacity: 0.9;
+    --main-color: light-dark(rgb(0 0 0 / 0.88), rgb(255 255 255 / 0.92));
+    --body-bg-color: light-dark(#f0f0f3, #1c1c1e);
+    --toolbar-bg-color: var(--yj-surface);
+    --toolbar-border-color: light-dark(rgb(0 0 0 / 0.14), rgb(255 255 255 / 0.16));
+    --field-bg-color: light-dark(#fff, rgb(0 0 0 / 0.28));
+    --field-border-color: transparent;
+    --dropdown-btn-bg-color: transparent;
+    --button-hover-color: var(--yj-fill-hover);
+    --toggled-btn-bg-color: rgb(0 113 227 / 0.24);
+    --toggled-btn-color: var(--yj-tint-text);
+    --toggled-hover-active-btn-color: rgb(0 113 227 / 0.36);
+    --doorhanger-bg-color: var(--yj-thick);
+    --doorhanger-border-color: var(--yj-line);
+    --doorhanger-hover-color: var(--main-color);
+    --doorhanger-separator-color: var(--yj-line);
+    --button-primary-bg-color: var(--yj-primary);
+    --button-primary-fg-color: #fff;
+    --button-primary-hover-bg-color: var(--yj-primary-hover);
+    --button-primary-active-bg-color: #0062c4;
+  }
+
+  /* ---- 內容從工具列下方通過：捲動區頂到上緣，用 padding 與 scroll-padding 讓出工具列
+     （patch.py 的 patch_ui 讓上游的捲動與縮放計算扣掉 scroll-padding-top）。 ---- */
+  #viewerContainer:not(.pdfPresentationMode) {
+    box-sizing: border-box;
+    inset-block-start: 0;
+    padding-block-start: var(--toolbar-height);
+    scroll-padding-block-start: var(--toolbar-height);
+    /* 捲軸軌道從工具列下緣起，捲軸頭才不會被蓋住（要先還原繼承來的 scrollbar-color）。 */
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+
+    &::-webkit-scrollbar {
+      width: 12px;
+      height: 12px;
+    }
+
+    &::-webkit-scrollbar-track:vertical {
+      margin-block-start: var(--toolbar-height);
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: light-dark(rgb(0 0 0 / 0.3), rgb(255 255 255 / 0.3));
+      background-clip: padding-box;
+      border: 3px solid transparent;
+      border-radius: 6px;
+    }
+  }
+
+  /* ---- 工具列：瀏覽／標註／輸出三組淡底群組 ---- */
+  /* 毛玻璃畫在 ::before：畫在本身會讓裡面 position: fixed 的 sheet 改以工具列定位。 */
+  #toolbarContainer {
+    background: none;
+    box-shadow: none;
+    border-bottom: 1px solid var(--yj-line);
+    font: 13px var(--yj-font);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: var(--yj-glass);
+      backdrop-filter: blur(20px) saturate(180%);
+    }
+
+    .toolbarButton:not(.labeled) {
+      width: 40px;
+      min-width: 40px;
+      height: 44px;
+      aspect-ratio: auto;
+      margin: 0;
+      justify-content: center;
+      border-radius: 8px;
+    }
+
+    #findbar .toolbarButton:not(.labeled) {
+      height: 32px;
+    }
+
+    .verticalToolbarSeparator,
+    .splitToolbarButtonSeparator {
+      display: none;
+    }
+
+    #toolbarViewer {
+      align-items: center;
+      justify-content: flex-start;
+      gap: 0;
+
+      .toolbarButtonSpacer {
+        display: none;
+      }
+
+      > div {
+        height: 44px;
+        margin: 0;
+        gap: 0;
+        align-items: center;
+      }
+
+      input,
+      select {
+        font: inherit;
+      }
+    }
+
+    /* 瀏覽＝左區＋中區兩個容器接成一塊；輸出＝照片、列印、加密、儲存、更多。 */
+    :is(#toolbarViewerLeft, #toolbarViewerMiddle, #editorModeButtons, #pdfstampPhoto, #secondaryToolbarToggle),
+    #toolbarViewerRight > .hiddenMediumView {
+      height: 44px;
+      background-color: var(--yj-group);
+    }
+
+    #toolbarViewerLeft {
+      padding-inline-start: 4px;
+      border-radius: 12px 0 0 12px;
+    }
+
+    #toolbarViewerMiddle {
+      padding-inline-end: 4px;
+      border-radius: 0 12px 12px 0;
+    }
+
+    #toolbarViewerRight {
+      flex: 1 1 auto;
+      padding-inline-start: 8px;
+
+      > .hiddenMediumView {
+        gap: 0;
+      }
+    }
+
+    /* 上游的按鈕容器是正方形；高度放大到 44 後寬度另外定。 */
+    :is(#editorModeButtons, #toolbarViewerLeft) .toolbarButtonWithContainer,
+    #secondaryToolbarToggle {
+      width: 40px;
+      height: 44px;
+      aspect-ratio: auto;
+    }
+
+    #editorModeButtons {
+      flex: none;
+      margin-inline: auto;
+      padding-inline: 4px;
+      gap: 0;
+      border-radius: 12px;
+    }
+
+    #pdfstampPhoto {
+      width: auto;
+      padding-inline: 10px;
+      margin-inline-start: 8px;
+      border-radius: 12px 0 0 12px;
+      font-size: 13px;
+    }
+
+    #secondaryToolbarToggle {
+      box-sizing: content-box;
+      padding-inline-end: 4px;
+      border-radius: 0 12px 12px 0;
+    }
+
+    :is(#pageNumber) {
+      height: 28px;
+      width: 40px;
+      border-radius: 8px;
+      background: var(--yj-fill);
+    }
+
+    #numPages {
+      padding-inline: 6px 4px;
+      white-space: nowrap;
+    }
+
+    #scaleSelectContainer {
+      width: 120px;
+      min-width: 0;
+      height: 32px;
+      margin: 0;
+      border-radius: 8px;
+
+      > select {
+        background-color: transparent;
+        padding-inline-end: 24px; /* 上游 38px；留給文字才放得下最長的選項 */
+      }
+    }
+
+    /* 唯一的藍色主按鈕。 */
+    #downloadButton.toolbarButton {
+      width: auto;
+      min-width: 0;
+      height: 32px;
+      aspect-ratio: auto;
+      margin-inline: 4px;
+      padding-inline: 14px;
+      gap: 6px;
+      color: #fff;
+      background: var(--yj-primary);
+      border-radius: 999px;
+      font-weight: 600;
+      opacity: 1;
+
+      &::before {
+        background-color: #fff;
+      }
+
+      &:hover:enabled {
+        background: var(--yj-primary-hover);
+      }
+
+      > span {
+        display: inline-block;
+        width: auto;
+        height: auto;
+        overflow: visible;
+        white-space: nowrap;
+      }
+
+      &:disabled {
+        color: var(--yj-label2);
+        background: var(--yj-fill);
+
+        &::before {
+          background-color: var(--yj-label2);
+        }
+      }
+    }
+  }
+
+  /* ---- 窄視窗：任何寬度每個功能都到得了，工具列放不下的收進「更多」選單 ---- */
+  #pdfstampNarrow,
+  #pdfstampNarrowPages,
+  #pdfstampNarrowZoom {
+    display: none;
+  }
+
+  @media (max-width: 1080px) {
+    #toolbarContainer {
+      #pdfstampPhoto {
+        gap: 0;
+
+        > span {
+          width: 0;
+          height: 0;
+          overflow: hidden;
+        }
+      }
+    }
+  }
+
+  @media (max-width: 1000px) {
+    #toolbarContainer {
+      #numPages {
+        display: none;
+      }
+
+      #downloadButton.toolbarButton {
+        padding-inline: 10px;
+        gap: 0;
+
+        > span {
+          width: 0;
+          height: 0;
+          overflow: hidden;
+        }
+      }
+    }
+  }
+
+  /* 上游 750px 以下把列印、儲存整組收進選單；主按鈕「儲存」留在工具列，列印與加密走選單。 */
+  @media (max-width: 750px) {
+    #outerContainer #toolbarViewerRight > .toolbarHorizontalGroup.hiddenMediumView {
+      display: flex !important;
+    }
+
+    #outerContainer :is(#printButton, #pdfstampEncrypt) {
+      display: none;
+    }
+
+    #toolbarContainer {
+      #toolbarViewerRight {
+        padding-inline-start: 4px;
+      }
+
+      #toolbarViewer .toolbarButton:not(.labeled, #downloadButton, #pdfstampPhoto) {
+        width: 32px;
+        min-width: 32px;
+      }
+
+      #toolbarViewer :is(#editorModeButtons, #toolbarViewerLeft) .toolbarButtonWithContainer,
+      #toolbarViewer #secondaryToolbarToggle {
+        width: 32px;
+      }
+
+      #toolbarViewer #pdfstampPhoto {
+        margin-inline-start: 4px;
+        padding-inline: 4px;
+      }
+    }
+  }
+
+  @media (max-width: 690px) {
+    #pdfstampNarrow {
+      display: contents;
+    }
+
+    #pdfstampNarrowPages {
+      display: block;
+    }
+  }
+
+  @media (max-width: 540px) {
+    #toolbarContainer #toolbarViewerMiddle {
+      display: none;
+    }
+
+    #toolbarContainer #toolbarViewerLeft {
+      padding-inline-end: 4px;
+      border-radius: 12px;
+    }
+  }
+
+  /* 900px 以下工具列放不下完整文字的縮放選單：改用「更多」選單裡的那一個（放大、縮小鈕照舊）。 */
+  @media (max-width: 900px) {
+    #toolbarContainer #scaleSelectContainer {
+      display: none;
+    }
+
+    #pdfstampNarrow {
+      display: contents;
+    }
+
+    #pdfstampNarrowZoom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 10px;
+
+      select {
+        height: 30px;
+        flex: 1;
+        font: inherit;
+        color: var(--main-color);
+        background: var(--yj-surface);
+        border: 1px solid var(--yj-line);
+        border-radius: 6px;
+      }
+    }
+  }
+
+  #pdfstampPrevious::before {
+    mask-image: var(--toolbarButton-pageUp-icon);
+  }
+
+  #pdfstampNext::before {
+    mask-image: var(--toolbarButton-pageDown-icon);
+  }
+
+  /* ---- 側欄：厚材質加陰影，目前頁用強調色細框 ---- */
+  #viewsManager {
+    background: var(--yj-thick);
+    backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid var(--yj-line);
+    border-radius: 16px;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
+
+    /* 上游的目前頁外框是 6px 的青色光暈：改成 2px 強調色細框。 */
+    --image-border-width: 2px;
+    --image-current-border-color: var(--yj-primary);
+
+    .thumbnailImageContainer {
+      border-radius: 8px;
+    }
+  }
+
+  /* 搜尋列垂在工具列下緣：目前這一筆要再往下讓開它（上游是 50px）。 */
+  #viewerContainer .textLayer .highlight.selected {
+    scroll-margin-top: 80px;
+  }
+
+  /* ---- 下拉面板、更多選單、搜尋列 ---- */
+  .doorHanger,
+  .doorHangerRight {
+    border-radius: 12px;
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 0 0 0 1px var(--yj-line), 0 12px 32px rgb(0 0 0 / 0.3);
+
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+
+  #secondaryToolbar {
+    width: 250px;
+
+    .menuContainer {
+      padding: 6px;
+    }
+
+    .toolbarButton.labeled {
+      border-radius: 6px;
+      min-height: 30px;
+
+      &:is(:hover, :focus-visible) {
+        color: #fff;
+        background-color: var(--yj-primary);
+
+        &::before {
+          background-color: #fff;
+        }
+      }
+    }
+
+    .horizontalToolbarSeparator {
+      margin: 5px 8px;
+      width: auto;
+    }
+  }
+
+  /* ---- 簽章／印章挑選：從工具列下緣滑出的 sheet ---- */
+  #pdfstampScrim {
+    position: fixed;
+    inset: var(--toolbar-height) 0 0;
+    z-index: 1; /* 在頁面之上、工具列（.toolbar 是 2）之下 */
+    background: rgb(0 0 0 / 0.38);
+  }
+
+  #toolbarContainer #editorSignatureParamsToolbar {
+    position: fixed;
+    inset: var(--toolbar-height) auto auto 50%;
+    translate: -50% 0;
+    box-sizing: border-box;
+    width: min(680px, 94vw);
+    height: auto;
+    max-height: calc(100vh - var(--toolbar-height) - 16px);
+    margin: 0;
+    padding: 12px 24px 16px;
+    overflow: auto;
+    background: var(--yj-thick);
+    border: 0;
+    border-radius: 0 0 16px 16px;
+    box-shadow: 0 0 0 1px var(--yj-line), 0 24px 64px rgb(0 0 0 / 0.4);
+    font: 13px var(--yj-font);
+    outline: none;
+
+    #pdfstampSheetHead {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      margin-bottom: 12px;
+
+      h2 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+      }
+
+      button {
+        justify-self: start;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 0 8px;
+        font: inherit;
+        font-size: 15px;
+        color: var(--yj-tint-text);
+        background: none;
+        border: 0;
+        border-radius: 8px;
+        cursor: pointer;
+
+        &:last-child {
+          justify-self: end;
+        }
+
+        &:focus-visible {
+          outline: 2px solid var(--yj-primary);
+        }
+      }
+    }
+
+    &:not(:has(.toolbarAddSignatureButtonContainer)) #pdfstampSheetManage {
+      visibility: hidden;
+    }
+
+    #addSignatureDoorHanger {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      padding: 0;
+
+      .toolbarAddSignatureButtonContainer {
+        position: relative;
+        display: flex;
+        height: auto;
+
+        .toolbarAddSignatureButton {
+          flex-direction: column;
+          justify-content: flex-start;
+          width: 100%;
+          height: auto;
+          gap: 8px;
+          padding: 12px;
+          background: var(--yj-fill);
+          border: 0;
+          border-radius: 12px;
+          color: var(--main-color);
+          font: inherit;
+          cursor: pointer;
+
+          &:hover {
+            background: var(--yj-fill-hover);
+          }
+
+          &:focus-visible {
+            outline: 2px solid var(--yj-primary);
+          }
+
+          > svg {
+            width: 100%;
+            height: 104px;
+            aspect-ratio: auto;
+            padding: 8px;
+            background: #fff;
+            border-radius: 8px;
+
+            > path {
+              stroke: #111;
+
+              &.contours {
+                fill: #111;
+              }
+            }
+          }
+
+          > span {
+            display: block;
+            max-width: 100%;
+            height: auto;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            color: var(--main-color);
+          }
+        }
+
+        .deleteButton {
+          position: absolute;
+          top: 4px;
+          right: 4px;
+          display: none;
+          width: 36px;
+          height: 36px;
+          min-width: 0;
+          margin: 0;
+          background: var(--yj-surface);
+          border: 0;
+          border-radius: 50%;
+          box-shadow: 0 1px 6px rgb(0 0 0 / 0.35);
+
+          &:hover {
+            background: var(--yj-surface);
+          }
+
+          &:focus-visible {
+            outline: 2px solid var(--yj-primary);
+          }
+        }
+      }
+
+      #editorSignatureAddSignature {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        height: auto;
+        min-height: 140px;
+        margin: 0;
+        padding: 12px;
+        color: var(--yj-tint-text);
+        background: none;
+        border: 1.5px dashed light-dark(rgb(0 0 0 / 0.25), rgb(255 255 255 / 0.3));
+        border-radius: 12px;
+
+        &::before {
+          width: 24px;
+          height: 24px;
+          margin: 0;
+          background-color: currentcolor;
+          mask-size: cover;
+        }
+
+        > span {
+          width: auto;
+          height: auto;
+          white-space: normal;
+          text-align: center;
+        }
+
+        &:hover {
+          background: var(--yj-fill);
+        }
+      }
+    }
+
+    &.yj-managing #addSignatureDoorHanger .toolbarAddSignatureButtonContainer .deleteButton {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    &.yj-managing .toolbarAddSignatureButton {
+      cursor: default;
+    }
+
+    #pdfstampSheetHint {
+      margin: 12px 0 0;
+      color: var(--yj-label2);
+    }
+
+    @media (max-width: 560px) {
+      #addSignatureDoorHanger {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+  }
+
+  /* 上游的一般對話框（文件內容、列印進度、檔案存取提示）沿用半透明的選單色又沒有模糊，後面的字會透出來：
+     改用不透明面板色。有 id 樣式的密碼與加密框、上游 .dialog（簽章新增等）不受影響。 */
+  dialog {
+    background-color: var(--yj-surface);
+  }
+
+  /* ---- 密碼（開啟檔案）與加密對話框：鎖頭、欄位標籤、欄位下方的錯誤、單一藍色主按鈕 ---- */
+  #passwordDialog,
+  #pdfstampPasswordDialog {
+    box-sizing: border-box;
+    width: min(400px, 92vw);
+    max-width: none;
+    padding: 24px;
+    font: 13px/1.5 var(--yj-font);
+    text-align: start;
+    color: var(--main-color);
+    background: var(--yj-thick);
+    backdrop-filter: blur(20px) saturate(180%);
+    border: 0;
+    border-radius: 16px;
+    box-shadow: 0 0 0 1px var(--yj-line), 0 24px 70px rgb(0 0 0 / 0.45);
+
+    &::backdrop {
+      background: rgb(0 0 0 / 0.4);
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.022em;
+      text-align: center;
+    }
+
+    label {
+      display: block;
+      margin: 12px 0 4px 4px;
+      color: var(--yj-label2);
+    }
+
+    input {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      height: 44px;
+      margin: 0;
+      padding: 0 12px;
+      font: inherit;
+      font-size: 15px;
+      color: var(--main-color);
+      background: var(--yj-fill);
+      border: 0;
+      border-radius: 12px;
+
+      &:focus {
+        outline: 2px solid var(--yj-primary);
+      }
+
+      &[aria-invalid="true"] {
+        outline: 2px solid var(--yj-error);
+      }
+    }
+
+    button {
+      height: 44px;
+      width: 100%;
+      margin: 0;
+      font: inherit;
+      font-size: 15px;
+      color: var(--yj-tint-text);
+      background: none;
+      border: 0;
+      border-radius: 999px;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--yj-fill);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--yj-primary);
+        outline-offset: 2px;
+      }
+    }
+
+    :is(#passwordSubmit, #pdfstampPromptOk) {
+      color: #fff;
+      background: var(--yj-primary);
+      font-weight: 600;
+
+      &:hover {
+        background: var(--yj-primary-hover);
+      }
+    }
+  }
+
+  /* 鎖頭圖示 */
+  #pdfstampPasswordDialog .yj-lock,
+  #passwordDialog::before {
+    content: "";
+    display: block;
+    width: 40px;
+    height: 40px;
+    margin: 0 auto 12px;
+    background-color: var(--yj-tint-text);
+    mask: url(images/pdfstamp-lock.svg) center / contain no-repeat;
+  }
+
+  #pdfstampPromptWarning {
+    margin: 0 0 4px;
+    color: var(--yj-label2);
+    text-align: center;
+  }
+
+  :is(#pdfstampPromptError, #passwordText[data-l10n-id="pdfjs-password-invalid"]) {
+    margin: 6px 4px 0;
+    color: var(--yj-error);
+  }
+
+  /* 開啟檔案的密碼框：上游的提示與錯誤共用一個標籤；是錯誤時排到欄位下方。 */
+  #passwordDialog[open] {
+    display: flex;
+    flex-direction: column;
+
+    .row:has(#passwordText[data-l10n-id="pdfjs-password-invalid"]) {
+      order: 1;
+    }
+
+    .buttonRow {
+      order: 2;
+    }
+
+    #password {
+      width: 100%;
+    }
+  }
+
+  #passwordDialog .buttonRow,
+  #pdfstampPasswordDialog .yj-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 20px;
+  }
+
+  #passwordDialog .buttonRow {
+    flex-direction: column-reverse;
+  }
+
+  #pdfstampPromptError:empty {
+    display: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    button:not(.scan-handle),
+    .thumbnailImageContainer,
+    #pdfstampBlank {
+      transition: background-color 180ms ease-out, transform 180ms ease-out;
+    }
+
+    #toolbarContainer #editorSignatureParamsToolbar {
+      animation: yj-sheet 200ms ease-out;
+    }
+
+    /* 只淡入、不位移縮放：面板開著的當下就要量版面、拖角點。 */
+    dialog[open] {
+      animation: yj-dialog 180ms ease-out;
+    }
+  }
+}
+
+@keyframes yj-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+
+@keyframes yj-dialog {
+  from {
+    opacity: 0;
+  }
+}

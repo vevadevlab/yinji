@@ -3,7 +3,7 @@
   "message": "印記 Yinji：PDF 蓋章、簽名與加密"
  },
  "appDescription": {
-  "message": "在瀏覽器裡為 PDF 蓋章、簽名，直接存回原檔；也能另存成 AES-256 加密、僅可列印的檔案。全程在你的電腦上處理，不上傳。"
+  "message": "在瀏覽器裡為 PDF 蓋章、簽名並存回原檔；紙本的照片可拉平成 PDF 頁面，也能另存成 AES-256 加密、僅可列印的檔案。全程在你的電腦上處理，不上傳。"
  },
  "optionsTitle": {
   "message": "印記 選項"
@@ -382,5 +382,86 @@
  },
  "signatureNotDeleted": {
   "message": "沒有刪除：寫入失敗，這枚仍在清單裡。"
- }
+ },
+ "scanLink": {
+  "message": "開啟照片或 PDF"
+ },
+ "scanPick": {
+  "message": "把檔案拖到這裡。檔案只在你的電腦上處理。"
+ },
+ "scanDecodeError": {
+  "message": "無法開啟這張圖片。請用 JPG、PNG 或 WebP（iPhone 的 HEIC 請先轉成 JPG）。"
+ },
+ "scanRotate": {
+  "message": "旋轉"
+ },
+ "scanShadow": {
+  "message": "去陰影"
+ },
+ "scanOriginal": {
+  "message": "拖四個角對齊紙張"
+ },
+ "scanSource": {
+  "message": "原照片"
+ },
+ "scanResult": {
+  "message": "結果"
+ },
+ "scanCorner": {
+  "message": "拖曳角點"
+ },
+ "scanBadQuad": {
+  "message": "四個角圍不成四邊形，請調整。"
+ },
+ "scanSuffix": {
+  "message": "-掃描"
+ },
+ "toolbarInsert": {
+  "message": "插入頁面"
+ },
+ "toolbarOpen": {
+  "message": "開啟"
+ },
+ "pdfEncrypted": {
+  "message": "這份 PDF 有加密，沒有插入。"
+ },
+ "pdfBad": {
+  "message": "無法開啟這份 PDF，沒有插入。"
+ },
+ "photoCreate": {
+  "message": "建立 PDF"
+ },
+ "photoInsert": {
+  "message": "插入下一頁"
+ },
+ "photoCancel": {
+  "message": "取消"
+ },
+ "photoProcessing": {
+  "message": "處理中…"
+ },
+ "photoEncrypted": {
+  "message": "這份 PDF 有加密，不能插入頁面（合併後會失去加密）。"
+ },
+ "photoSigned": {
+  "message": "這份 PDF 有數位簽章，插入頁面後簽章會失效。要繼續嗎？"
+ },
+ "photoSignedInsert": {
+  "message": "要插入的 PDF 有數位簽章，插入後這個簽章會失效。要繼續嗎？"
+ },
+ "textImageFailed": {
+  "message": "文字註記畫不出來，這次下載的是原檔，不含你的修改。請關掉一些分頁後再存一次。"
+ },
+ "photoFailed": {
+  "message": "照片沒有加入。"
+ },
+  "blankTitle": { "message": "開啟 PDF 或照片" },
+  "blankDrop": { "message": "放開即可開啟" },
+  "photoTitle": { "message": "拉平照片" },
+  "scanColor": { "message": "原色" },
+  "sheetTitle": { "message": "簽章與印章" },
+  "sheetManage": { "message": "管理" },
+  "sheetDone": { "message": "完成" },
+  "sheetHint": { "message": "點一下放到目前頁面，再拖曳調整位置與大小。" },
+  "moreZoom": { "message": "縮放" }
 }

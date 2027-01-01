@@ -3,7 +3,7 @@
 
 const KEY = "yinjiSignatures"; // [[uuid, 資料], …]，陣列才保得住先後順序
 const MIGRATED = "yinjiSignaturesMigrated";
-const OLD_KEY = "pdfjs.signature"; // 舊版的 localStorage；複製後保留不刪
+const OLD_KEY = "pdfjs.signature"; // 舊版的 localStorage；複製後留著，使用者刪掉的章才清
 // 變更紀錄放 localStorage（與資料不同後端）：最多 20 筆，不含圖與檔名。
 const LOG_KEY = "yinji.signatureLog";
 const MAX_COUNT = 5;
@@ -53,6 +53,33 @@ function oldEntries() {
   }
 }
 
+// 從舊副本移掉使用者刪掉的章。
+function dropOld(deleted) {
+  const old = oldEntries();
+  const rest = old.filter(([id]) => !deleted(id));
+  if (rest.length === old.length) {
+    return;
+  }
+  try {
+    if (rest.length) {
+      localStorage.setItem(OLD_KEY, JSON.stringify(Object.fromEntries(rest)));
+    } else {
+      localStorage.removeItem(OLD_KEY);
+    }
+  } catch (reason) {
+    console.warn(`SignatureStorage drop: ${reason.name}`);
+  }
+}
+
+// 先前版本刪章後留下的舊副本：清單裡沒有的就是刪掉的。只有確定這份 localStorage 是搬移來源
+// （有識別碼在清單裡，或本機紀錄搬移過）才成立；嵌在網頁裡的檢視器可能拿到另一份，從沒搬過的不能清。
+function dropResidue(list) {
+  const have = new Set(list.map(([id]) => id));
+  if (oldEntries().some(([id]) => have.has(id)) || readLog().some(entry => entry?.action === "migrate")) {
+    dropOld(id => !have.has(id));
+  }
+}
+
 // 只有真的看過舊資料才記「已遷移」。
 async function save(list) {
   await chrome.storage.local.set({ [KEY]: list, ...(oldEntries().length && { [MIGRATED]: true }) });
@@ -62,7 +89,16 @@ async function save(list) {
 async function read() {
   const stored = await chrome.storage.local.get([KEY, MIGRATED]);
   let list = stored[KEY] ?? [];
-  const old = stored[MIGRATED] ? [] : oldEntries();
+  // 清單整個不見（不是使用者刪的）時當作還沒搬移：從舊副本補回，不清。旗標要一起拿掉：
+  // 這次寫入的可能是看不到舊副本的視窗（無痕、分割儲存），旗標留著，之後會把舊章當已刪清掉。
+  if (stored[MIGRATED] && !stored[KEY]) {
+    await chrome.storage.local.remove(MIGRATED);
+  }
+  const migrated = stored[MIGRATED] && stored[KEY];
+  if (migrated) {
+    dropResidue(list);
+  }
+  const old = migrated ? [] : oldEntries();
   if (old.length) {
     const have = new Set(list.map(([id]) => id));
     list = [...list, ...old.filter(([id]) => !have.has(id))];
@@ -157,6 +193,7 @@ class SignatureStorage {
           return false;
         }
         await this.#write(next, "delete");
+        dropOld(id => id === uuid); // 寫入成功才清
         return true;
       });
     } catch (reason) {

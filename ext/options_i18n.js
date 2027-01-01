@@ -9,6 +9,7 @@
   };
   document.documentElement.lang = chrome.i18n.getUILanguage();
   document.title = chrome.i18n.getMessage("optionsTitle") || document.title;
+  document.getElementById("yinji-version").textContent = "v" + chrome.runtime.getManifest().version;
   for (const element of document.querySelectorAll("[data-i18n]")) {
     translate(element, element.dataset.i18n);
   }

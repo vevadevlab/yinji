@@ -3,7 +3,7 @@
   "message": "Yinji: PDF Stamp, Sign & Encrypt"
  },
  "appDescription": {
-  "message": "Stamp or sign PDFs in your browser and save in place, or save an AES-256 encrypted, print-only copy. Nothing is uploaded."
+  "message": "Stamp or sign PDFs in your browser, turn paper photos into PDF pages, and save an AES-256 encrypted, print-only copy. No uploads."
  },
  "optionsTitle": {
   "message": "Yinji options"
@@ -232,5 +232,86 @@
  },
  "signatureNotDeleted": {
   "message": "The signature was not deleted because the change could not be saved. It is still in the list."
- }
+ },
+ "scanLink": {
+  "message": "Open a photo or PDF"
+ },
+ "scanPick": {
+  "message": "Drop a file here. It stays on your computer."
+ },
+ "scanDecodeError": {
+  "message": "This image can't be opened. Use JPG, PNG or WebP (convert iPhone HEIC photos to JPG first)."
+ },
+ "scanRotate": {
+  "message": "Rotate"
+ },
+ "scanShadow": {
+  "message": "Remove shadows"
+ },
+ "scanOriginal": {
+  "message": "Drag the four corners to the page"
+ },
+ "scanSource": {
+  "message": "Original"
+ },
+ "scanResult": {
+  "message": "Result"
+ },
+ "scanCorner": {
+  "message": "Drag corner"
+ },
+ "scanBadQuad": {
+  "message": "The corners don't form a quadrilateral. Adjust them."
+ },
+ "scanSuffix": {
+  "message": "-scan"
+ },
+ "toolbarInsert": {
+  "message": "Insert pages"
+ },
+ "toolbarOpen": {
+  "message": "Open"
+ },
+ "pdfEncrypted": {
+  "message": "That PDF is encrypted, so it was not inserted."
+ },
+ "pdfBad": {
+  "message": "That PDF can’t be opened, so it was not inserted."
+ },
+ "photoCreate": {
+  "message": "Create PDF"
+ },
+ "photoInsert": {
+  "message": "Insert after page"
+ },
+ "photoCancel": {
+  "message": "Cancel"
+ },
+ "photoProcessing": {
+  "message": "Processing…"
+ },
+ "photoEncrypted": {
+  "message": "This PDF is encrypted, so pages can’t be inserted (merging would remove the encryption)."
+ },
+ "photoSigned": {
+  "message": "This PDF has a digital signature. Inserting pages will invalidate it. Continue?"
+ },
+ "photoSignedInsert": {
+  "message": "The PDF you are inserting has a digital signature. Inserting it will invalidate that signature. Continue?"
+ },
+ "textImageFailed": {
+  "message": "A text note couldn't be drawn, so the original file was downloaded without your changes. Close some tabs and save again."
+ },
+ "photoFailed": {
+  "message": "The photo was not added."
+ },
+  "blankTitle": { "message": "Open a PDF or photo" },
+  "blankDrop": { "message": "Release to open" },
+  "photoTitle": { "message": "Flatten photo" },
+  "scanColor": { "message": "Original colors" },
+  "sheetTitle": { "message": "Signatures and seals" },
+  "sheetManage": { "message": "Manage" },
+  "sheetDone": { "message": "Done" },
+  "sheetHint": { "message": "Click one to place it on the current page, then drag to move or resize." },
+  "moreZoom": { "message": "Zoom" }
 }

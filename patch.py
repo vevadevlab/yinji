@@ -9,7 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-# 選項頁「檢視 PDF」：常用 8 項（依開啟 PDF 時所見先後）與收合的進階項（docs/options-redesign.md 第二節）。
+# 選項頁「檢視 PDF」：常用 8 項（依開啟 PDF 時所見先後）與收合的進階項。
 COMMON_PREFS = [
     "viewerCssTheme", "defaultZoomValue", "viewOnLoad", "sidebarViewOnLoad",
     "scrollModeOnLoad", "spreadModeOnLoad", "cursorToolOnLoad", "enablePrintAutoRotate",
@@ -107,7 +107,7 @@ def patch_signature(src):
         "      data.curves = data.outlines.map(points => ({ points }));\n",
         "      data.curves = data.outlines?.map(points => ({ points }));\n",
     )
-    # 對話框按「加入」：儲存原圖，關閉後用圖片編輯器放到頁面。
+    # 對話框按「建立 PDF」或「插入下一頁」：儲存原圖，關閉後用圖片編輯器放到頁面。
     replace(
         manager,
         "    let data;\n    const type = this.#currentTab;\n",
@@ -300,6 +300,138 @@ def patch_privacy(src):
     viewer.write_text(text.replace('href="https://support.mozilla.org/en-US/kb/pdf-alt-text"', ""), encoding="utf-8")
 
 
+def patch_cjk_appearance(src):
+    """pdf.js 的字型編不出的文字（中文等）：文字註記與表單文字欄位改用系統字型畫成圖片當外觀串流。
+
+    上游做法是註記不寫 /AP、表單只設 NeedAppearances，別的閱讀器看不到字，qpdf 也壓不平。
+    """
+    shutil.copy(HERE / "ext/yinji_text_image.js", src / "src/core/yinji_text_image.js")
+    annotation = src / "src/core/annotation.js"
+    replace(
+        annotation,
+        'import { XFAFactory } from "./xfa/factory.js";\n',
+        'import { XFAFactory } from "./xfa/factory.js";\n'
+        'import { fieldImage, freeTextImage } from "./yinji_text_image.js";\n',
+    )
+    # ---- 文字註記 ----
+    replace(
+        annotation,
+        "    const ap = await this.createNewAppearanceStream(annotation, xref, params);\n"
+        "    let apRef = annotation.appearanceRef ?? null;\n",
+        "    const ap = await this.createNewAppearanceStream(annotation, xref, {\n"
+        "      ...params,\n"
+        "      changes,\n"
+        "    });\n"
+        "    let apRef = annotation.appearanceRef ?? null;\n",
+    )
+    # 只在存檔（有 changes）時畫圖；列印路徑維持上游（重建註記時用 sans-serif 畫）。
+    replace(
+        annotation,
+        "      if (encoded.length > 1) {\n"
+        "        // The font doesn't contain all the chars.\n"
+        "        return null;\n"
+        "      }\n",
+        "      if (encoded.length > 1) {\n"
+        "        // The font doesn't contain all the chars.\n"
+        "        if (!params.changes || !evaluator.options.isOffscreenCanvasSupported) {\n"
+        "          return null;\n"
+        "        }\n"
+        "        const image = await freeTextImage(xref, params.changes, {\n"
+        "          value,\n"
+        "          width: w,\n"
+        "          height: h,\n"
+        "          fontSize,\n"
+        "          color,\n"
+        "        });\n"
+        "        if (!image) {\n"
+        "          // 回 null 會存出沒有這則註記的檔案而沒人知道。\n"
+        '          throw new Error("yjTextImage: cannot draw the text annotation");\n'
+        "        }\n"
+        "        const dict = new Dict(xref);\n"
+        '        dict.set("FormType", 1);\n'
+        '        dict.setIfName("Subtype", "Form");\n'
+        '        dict.setIfName("Type", "XObject");\n'
+        '        dict.set("BBox", [0, 0, w, h]);\n'
+        '        dict.set("Resources", image.resources);\n'
+        "        if (rotation) {\n"
+        '          dict.set("Matrix", getRotationMatrix(rotation, w, h));\n'
+        "        }\n"
+        "        // 重開時照沒有外觀的註記處理（文字、顏色、字級取自 /Contents 與 /DA），才能再編輯。\n"
+        '        dict.set("YjText", true);\n'
+        "        return new StringStream(image.content, dict);\n"
+        "      }\n",
+    )
+    replace(
+        annotation,
+        "    this._hasAppearance = !!this.appearance;\n\n    if (this._hasAppearance) {\n",
+        '    this._hasAppearance = !!this.appearance && !this.appearance.dict.has("YjText");\n\n'
+        "    if (this._hasAppearance) {\n",
+    )
+    replace(
+        annotation,
+        "      if (this._isOffscreenCanvasSupported) {\n"
+        '        const strokeAlpha = params.dict.get("CA");\n',
+        "      if (this.appearance) {\n"
+        "        // 自己畫的圖片外觀：照用。\n"
+        "      } else if (this._isOffscreenCanvasSupported) {\n"
+        '        const strokeAlpha = params.dict.get("CA");\n',
+    )
+    # 上游存檔失敗時改下載原檔、不吭聲：文字註記畫不出來要讓使用者知道。
+    replace(
+        src / "web/app.js",
+        "      console.error(`Error when saving the document:`, reason);\n",
+        "      console.error(`Error when saving the document:`, reason);\n"
+        '      if (reason?.message?.includes("yjTextImage")) {\n'
+        '        window.alert(chrome.i18n.getMessage("textImageFailed"));\n'
+        "      }\n",
+    )
+    # ---- 表單文字欄位（含下拉式方塊）----
+    replace(
+        annotation,
+        "      return { needAppearances: true };\n    }\n",
+        "      if (!this._isOffscreenCanvasSupported) {\n"
+        "        return { needAppearances: true };\n"
+        "      }\n"
+        "      return {\n"
+        "        yinjiText: {\n"
+        "          lines,\n"
+        "          width: totalWidth,\n"
+        "          height: totalHeight,\n"
+        "          fontSize: this.data.defaultAppearanceData.fontSize,\n"
+        "          color: this.data.defaultAppearanceData.fontColor || [0, 0, 0],\n"
+        "          alignment: this.data.textAlignment,\n"
+        "          multiLine: this.data.multiLine,\n"
+        "          comb: this.data.comb,\n"
+        "          maxLen: this.data.maxLen,\n"
+        "        },\n"
+        "        colors,\n"
+        "      };\n"
+        "    }\n",
+    )
+    replace(
+        annotation,
+        "    const { xref } = evaluator;\n\n    const originalDict = xref.fetchIfRef(this.ref);\n",
+        "    const { xref } = evaluator;\n"
+        "    let imageResources = null;\n"
+        "    if (appearance?.yinjiText) {\n"
+        "      const image = await fieldImage(xref, changes, appearance.yinjiText);\n"
+        "      if (image) {\n"
+        "        imageResources = image.resources;\n"
+        "        appearance = `/Tx BMC q ${appearance.colors}Q ${image.content} EMC`;\n"
+        "      } else {\n"
+        "        needAppearances = true;\n"
+        "        appearance = null;\n"
+        "      }\n"
+        "    }\n\n"
+        "    const originalDict = xref.fetchIfRef(this.ref);\n",
+    )
+    replace(
+        annotation,
+        "      const resources = this._getSaveFieldResources(xref),\n",
+        "      const resources = imageResources || this._getSaveFieldResources(xref),\n",
+    )
+
+
 def patch_encrypt(src):
     """印記 Yinji：「加密另存」按鈕、流程、選項頁。引擎檔（qpdf.js／.wasm／Worker）由 build.sh 在 gulp 之後複製。"""
     chromium = src / "extensions/chromium"
@@ -319,13 +451,11 @@ def patch_encrypt(src):
     viewer = src / "web/viewer.html"
     replace(
         viewer,
-        '                    <span data-l10n-id="pdfjs-save-button-label"></span>\n'
-        "                  </button>\n",
-        '                    <span data-l10n-id="pdfjs-save-button-label"></span>\n'
-        "                  </button>\n\n"
+        '                  <button id="downloadButton" class="toolbarButton"',
         '                  <button id="pdfstampEncrypt" class="toolbarButton" type="button" tabindex="0">\n'
         "                    <span></span>\n"
-        "                  </button>\n",
+        "                  </button>\n\n"
+        '                  <button id="downloadButton" class="toolbarButton"',
     )
     replace(
         viewer,
@@ -343,10 +473,7 @@ def patch_encrypt(src):
         "#downloadButton::before {\n  mask-image: var(--toolbarButton-download-icon);\n}\n",
         "#downloadButton::before {\n  mask-image: var(--toolbarButton-download-icon);\n}\n\n"
         "#pdfstampEncrypt::before,\n#pdfstampSecondaryEncrypt::before {\n"
-        "  mask-image: url(images/pdfstamp-encrypt.svg);\n}\n\n"
-        "#pdfstampPasswordDialog {\n  padding: 16px;\n  border-radius: 4px;\n  max-width: 360px;\n}\n"
-        "#pdfstampPasswordDialog input {\n  display: block;\n  width: 100%;\n  margin: 4px 0;\n}\n"
-        "#pdfstampPasswordDialog button {\n  margin: 4px 4px 4px 0;\n}\n\n",
+        "  mask-image: url(images/pdfstamp-encrypt.svg);\n}\n\n",
     )
     # 錨點 <!-- yinji:encrypt --> 由 main() 的選項頁版面放在「資料夾」與「檢視 PDF」之間。
     replace(
@@ -466,6 +593,9 @@ def patch_no_upload(src):
             if count != 1:
                 sys.exit(f"patch 失敗：{path} 的 {fid} 符合 {count} 次")
         path.write_text(text, encoding="utf-8")
+    # 日文「ページのサイズに合わせる」寬度約為其他選項兩倍，工具列縮放選單放不下：改短。
+    path = src / "l10n/ja/viewer.ftl"
+    replace(path, "pdfjs-page-scale-fit = ページのサイズに合わせる\n", "pdfjs-page-scale-fit = ページ全体\n")
 
 
 def patch_file_access(src):
@@ -572,6 +702,301 @@ def patch_file_access(src):
         "            })\n"
         "          ).replaceAll(/[\\u2068\\u2069]/g, \"\");\n",
     )
+    # 上游只在 /AcroForm 是獨立物件時才寫得出 NeedAppearances；直接寫在 Catalog 裡的就先搬出來。
+    worker = src / "src/core/worker.js"
+    replace(
+        worker,
+        "        const needAppearances =\n"
+        "          acroFormRef &&\n"
+        "          acroForm instanceof Dict &&\n"
+        "          changes.values().some(ref => ref.needAppearances);\n",
+        "        const needAppearances =\n"
+        "          acroForm instanceof Dict &&\n"
+        "          changes.values().some(ref => ref.needAppearances);\n"
+        "        let yjAcroFormRef = acroFormRef;\n"
+        "        if (needAppearances && !acroFormRef) {\n"
+        "          yjAcroFormRef = xref.getNewTemporaryRef();\n"
+        "          const catalog = (\n"
+        "            changes.get(catalogRef)?.data ?? xref.fetch(catalogRef)\n"
+        "          ).clone();\n"
+        '          catalog.set("AcroForm", yjAcroFormRef);\n'
+        "          changes.put(catalogRef, { data: catalog });\n"
+        "        }\n",
+    )
+    replace(
+        worker,
+        "          needAppearances,\n          acroFormRef,\n",
+        "          needAppearances,\n          acroFormRef: yjAcroFormRef,\n",
+    )
+
+
+def patch_untrusted_insert(src):
+    """「插入頁面」併入的他人 PDF（pageInfo.yjUntrusted）不帶進主動內容與附檔；使用者自己的文件不受影響。"""
+    editor = src / "src/core/editor/pdf_editor.js"
+    shutil.copy(HERE / "ext/yinji_untrusted.js", src / "src/core/editor/yinji_untrusted.js")
+    replace(
+        editor,
+        'import { StringStream } from "../stream.js";\n',
+        'import { StringStream } from "../stream.js";\n'
+        'import { isSafeAction, stripActive } from "./yinji_untrusted.js";\n',
+    )
+    replace(
+        editor,
+        "      const documentData = new DocumentData(document);\n",
+        "      const documentData = new DocumentData(document);\n"
+        "      documentData.yjUntrusted = !!pageInfo.yjUntrusted;\n",
+    )
+    # 所有要複製的字典與串流字典都經過這裡；先拿掉再往下走。
+    replace(
+        editor,
+        "    if (dict) {\n"
+        "      for (const [key, rawObj] of dict.getRawEntries()) {\n",
+        "    if (dict) {\n"
+        "      if (this.currentDocument.yjUntrusted) {\n"
+        "        stripActive(dict, xref);\n"
+        "      }\n"
+        "      for (const [key, rawObj] of dict.getRawEntries()) {\n",
+    )
+    # 附檔註記連同它的彈出框不列入頁面。
+    replace(
+        editor,
+        "        xref.fetchIfRefAsync(annotationRef).then(async annotationDict => {\n",
+        "        xref.fetchIfRefAsync(annotationRef).then(async annotationDict => {\n"
+        "          if (pageData.documentData.yjUntrusted) {\n"
+        '            const parent = isName(annotationDict.get("Subtype"), "Popup")\n'
+        '              ? annotationDict.get("Parent")\n'
+        "              : annotationDict;\n"
+        '            if (parent && isName(parent.get("Subtype"), "FileAttachment")) {\n'
+        "              return;\n"
+        "            }\n"
+        "          }\n",
+    )
+    # 書籤的動作、欄位計算順序、文件附檔。
+    replace(
+        editor,
+        "    if (actionDict instanceof Dict) {\n"
+        "      this.currentDocument = documentData;\n",
+        "    if (\n"
+        "      actionDict instanceof Dict &&\n"
+        "      (!documentData.yjUntrusted ||\n"
+        "        isSafeAction(actionDict, documentData.document.xref))\n"
+        "    ) {\n"
+        "      this.currentDocument = documentData;\n",
+    )
+    replace(
+        editor,
+        '      const co = documentData.acroForm?.get("CO") || null;\n',
+        '      const co =\n'
+        '        (!documentData.yjUntrusted && documentData.acroForm?.get("CO")) || null;\n',
+    )
+    replace(
+        editor,
+        "      if (!docEmbeddedFiles?.size) {\n",
+        "      if (!docEmbeddedFiles?.size || documentData.yjUntrusted) {\n",
+    )
+
+
+def patch_photo(src):
+    """檢視器的「插入頁面／開啟」按鈕、照片面板與空白檢視器（點工具列圖示開的、沒有網址的 viewer.html）。"""
+    web = src / "web"
+    for name in ("pdfstamp_photo.js", "scan_core.js", "edge_detect.js"):
+        text = (HERE / "ext" / name).read_text(encoding="utf-8")
+        # 照片只留在記憶體：這些檔不得有網路請求或 console 輸出（併進 viewer.mjs 之後就分不出來了）。
+        if re.search(r"https?://(?!www\.w3\.org/2000/svg)|\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|console\.", text):
+            sys.exit(f"patch 失敗：ext/{name} 不得有網路請求或 console 輸出的寫法")
+        shutil.copy(HERE / "ext" / name, web / name)
+    shutil.copy(HERE / "assets/pdfstamp-photo.svg", web / "images/pdfstamp-photo.svg")
+    css = web / "viewer.css"
+    css.write_text(css.read_text(encoding="utf-8") + "\n" + (HERE / "ext/pdfstamp_photo.css").read_text(encoding="utf-8"),
+                   encoding="utf-8")
+    replace(
+        web / "viewer.html",
+        '                <div id="editorModeSeparator" class="verticalToolbarSeparator"></div>\n',
+        '                <div id="editorModeSeparator" class="verticalToolbarSeparator"></div>\n\n'
+        '                <button id="pdfstampPhoto" class="toolbarButton" type="button" tabindex="0">\n'
+        "                  <span></span>\n"
+        "                </button>\n",
+    )
+    app = web / "app.js"
+    replace(
+        app,
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n',
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n'
+        'import { pdfStampBindPhoto } from "./pdfstamp_photo.js";\n',
+    )
+    replace(app, "    this.bindEvents();\n",
+            '    this.bindEvents();\n    pdfStampBindPhoto(this, !AppOptions.get("defaultUrl"));\n')
+    # 空白檢視器按 ⌘S：沒有東西可存（上游會下載一個空的 document.pdf）。
+    replace(
+        app,
+        "    this.pdfViewer._layerProperties.annotationEditorUIManager?.endCurrentEditing();\n\n"
+        "    // In the Firefox case",
+        "    if (!this.pdfLoadingTask) {\n      return;\n    }\n"
+        "    this.pdfViewer._layerProperties.annotationEditorUIManager?.endCurrentEditing();\n\n"
+        "    // In the Firefox case",
+    )
+    # file: 文件加了照片頁後，存檔被取消時仍要算未存（成功時由 pdfstamp_save.js 清掉）。
+    replace(
+        app,
+        "      delete this._mergedDocumentNeedsSaving;\n",
+        '      if (!this._downloadUrl.startsWith("file:")) {\n'
+        "        delete this._mergedDocumentNeedsSaving;\n"
+        "      }\n",
+    )
+    chromecom = web / "chromecom.js"
+    # 沒有網址（空白檢視器）：不改寫網址（改成 "/" 後重新整理會壞），也不開檔。
+    replace(
+        chromecom,
+        '  history.replaceState(history.state, "", humanReadableUrl);\n',
+        '  if (defaultUrl) {\n    history.replaceState(history.state, "", humanReadableUrl);\n  }\n',
+    )
+    replace(
+        chromecom,
+        "  initPassiveLoading() {\n",
+        "  initPassiveLoading() {\n"
+        '    if (!AppOptions.get("defaultUrl")) {\n'
+        '      viewerApp.setTitle(chrome.i18n.getMessage("scanLink"));\n'
+        "      return;\n"
+        "    }\n",
+    )
+
+
+def patch_ui(src):
+    """內容從毛玻璃工具列下方通過（捲動、跳頁、縮放都扣掉工具列高度）、簽章 sheet、窄視窗的「更多」選單、主題跟隨系統。"""
+    web = src / "web"
+    # 主題預設跟隨系統；使用者自己設過的值存在 storage，不受影響。
+    replace(
+        web / "app_options.js",
+        '    "viewerCssTheme",\n    {\n      /** @type {number} */\n'
+        '      value: typeof PDFJSDev !== "undefined" && PDFJSDev.test("CHROME") ? 2 : 0,\n',
+        '    "viewerCssTheme",\n    {\n      /** @type {number} */\n      value: 0,\n',
+    )
+    # #viewerContainer 頂到上緣，用 scroll-padding-top（viewer_theme.css）讓出工具列；上游用容器高度與
+    # scrollTop 算位置的地方都要扣掉它。升級 pdf.js 時要重驗。
+    utils = web / "ui_utils.js"
+    replace(
+        utils,
+        "  parent.scrollTop = offsetY;\n",
+        "  parent.scrollTop =\n"
+        "    offsetY - (parseFloat(getComputedStyle(parent).scrollPaddingTop) || 0);\n",
+    )
+    replace(
+        utils,
+        "  const top = scrollEl.scrollTop,\n    bottom = top + scrollEl.clientHeight;\n",
+        "  const inset = parseFloat(getComputedStyle(scrollEl).scrollPaddingTop) || 0;\n"
+        "  const top = scrollEl.scrollTop + inset,\n"
+        "    bottom = scrollEl.scrollTop + scrollEl.clientHeight;\n",
+    )
+    viewer = web / "pdf_viewer.js"
+    replace(
+        viewer,
+        "  #scrollIntoView(pageView, pageSpot = null) {\n",
+        "  get #topInset() {\n"
+        "    return parseFloat(getComputedStyle(this.container).scrollPaddingTop) || 0;\n"
+        "  }\n\n"
+        "  #scrollIntoView(pageView, pageSpot = null) {\n",
+    )
+    replace(
+        viewer,
+        "      const pageWidthScale =\n",
+        "      if (!this.isInPresentationMode) {\n"
+        "        vPadding += this.#topInset;\n"
+        "      }\n"
+        "      const pageWidthScale =\n",
+    )
+    replace(
+        viewer,
+        "          (this.container.clientHeight - vPadding) /\n          height /\n",
+        "          (this.container.clientHeight - vPadding - this.#topInset) /\n          height /\n",
+    )
+    replace(
+        viewer,
+        "          (this.container.clientHeight -\n            Math.abs(boundingRect[1][1] - boundingRect[0][1])) /\n",
+        "          (this.container.clientHeight -\n            this.#topInset -\n"
+        "            Math.abs(boundingRect[1][1] - boundingRect[0][1])) /\n",
+    )
+    replace(
+        viewer,
+        "      container.scrollTop - firstPage.y\n",
+        "      container.scrollTop + this.#topInset - firstPage.y\n",
+    )
+    replace(
+        viewer,
+        "      this.container.offsetTop,\n      this.container.offsetLeft,\n",
+        "      this.container.offsetTop + this.#topInset,\n      this.container.offsetLeft,\n",
+    )
+    # --viewer-container-height 上游指工具列下方的可視高度（縮圖窗格、選單的高度都用它）。容器頂到上緣後
+    # clientHeight 多出工具列那一段，窗格超出視窗，整頁可捲、工具列被捲走：寫入時扣掉。
+    replace(
+        viewer,
+        '      docStyle.setProperty("--viewer-container-height", `${height}px`);\n',
+        "      docStyle.setProperty(\n"
+        '        "--viewer-container-height",\n'
+        "        `${height - this.#topInset}px`\n"
+        "      );\n",
+    )
+    # 超過一頁預設開頁面縮圖窗格。選項「開啟時的側欄」、PDF 的 PageMode、上次留著的窗格照上游；
+    # _yjKeepSidebar（pdfstamp_photo.js 插入頁面時設）＝原本就多頁，窗格開合維持使用者的現狀。
+    replace(
+        web / "app.js",
+        "            sidebarView = apiPageModeToSidebarView(pageMode);\n          }\n",
+        "            sidebarView = apiPageModeToSidebarView(pageMode);\n          }\n"
+        "          if (\n"
+        "            pdfDocument.numPages > 1 &&\n"
+        "            !this._yjKeepSidebar &&\n"
+        '            AppOptions.get("sidebarViewOnLoad") === SidebarView.UNKNOWN &&\n'
+        '            (!pageMode || pageMode === "UseNone") &&\n'
+        "            (sidebarView === SidebarView.UNKNOWN ||\n"
+        "              sidebarView === SidebarView.NONE)\n"
+        "          ) {\n"
+        "            sidebarView = SidebarView.THUMBS;\n"
+        "          }\n"
+        "          delete this._yjKeepSidebar;\n",
+    )
+    # 簽章 sheet 與窄視窗選單。
+    shutil.copy(HERE / "ext/yinji_ui.js", web / "yinji_ui.js")
+    shutil.copy(HERE / "assets/pdfstamp-lock.svg", web / "images/pdfstamp-lock.svg")
+    replace(
+        web / "viewer.html",
+        '                    <div id="secondaryToolbarButtonContainer" class="menuContainer">\n',
+        '                    <div id="secondaryToolbarButtonContainer" class="menuContainer">\n'
+        '                      <div id="pdfstampNarrow">\n'
+        '                        <div id="pdfstampNarrowPages">\n'
+        + "".join(
+            f'                          <button id="pdfstamp{name.title()}" class="toolbarButton labeled" type="button" tabindex="0" data-l10n-id="pdfjs-{name}-button">\n'
+            f'                            <span data-l10n-id="pdfjs-{name}-button-label"></span>\n'
+            "                          </button>\n"
+            for name in ("previous", "next")
+        )
+        + "                        </div>\n"
+        '                        <label id="pdfstampNarrowZoom"><span></span><select id="pdfstampScaleSelect"></select></label>\n'
+        '                        <div class="horizontalToolbarSeparator"></div>\n'
+        "                      </div>\n",
+    )
+    app = web / "app.js"
+    replace(
+        app,
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n',
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n'
+        'import { pdfStampBindUI } from "./yinji_ui.js";\n',
+    )
+    replace(app, "    this.bindEvents();\n", "    this.bindEvents();\n    pdfStampBindUI(this);\n")
+
+
+# ext/viewer_theme.css 依賴的元素 id：上游改名或拿掉時，--check-dist 要擋下。
+THEME_IDS = (
+    "toolbarContainer", "toolbarViewer", "toolbarViewerLeft", "toolbarViewerMiddle", "toolbarViewerRight",
+    "viewsManagerToggleButton", "viewFindButton", "pageNumber", "numPages", "scaleSelectContainer", "pdfstampPhoto", "editorModeButtons", "secondaryToolbarToggleButton", "secondaryToolbar", "passwordDialog", "passwordSubmit",
+    "password", "viewerContainer", "mainContainer", "editorSignatureButton", "editorSignatureParamsToolbar",
+    "addSignatureDoorHanger", "editorSignatureAddSignature", "addSignatureDialog", "printButton", "downloadButton", "scaleSelect",
+)
+
+
+def patch_theme(src):
+    """檢視器外觀（只覆寫樣式，不動 HTML）。"""
+    css = src / "web/viewer.css"
+    css.write_text(css.read_text(encoding="utf-8") + "\n" + (HERE / "ext/viewer_theme.css").read_text(encoding="utf-8"),
+                   encoding="utf-8")
 
 
 def patch_language(src):
@@ -637,7 +1062,8 @@ def main():
         app,
         "await (this.pdfDocument?.annotationStorage.size > 0\n",
         "await (this.pdfDocument?.annotationStorage.size > 0 ||\n"
-        "        this._pdfStampSavedHash !== undefined\n",
+        "        this._pdfStampSavedHash !== undefined ||\n"
+        '        (this._mergedDocumentNeedsSaving && this._downloadUrl.startsWith("file:"))\n',
     )
     # 擴充版沒有 resetModified 的效果，改比對存檔當下的內容雜湊。
     replace(
@@ -682,6 +1108,11 @@ def main():
     patch_signature(src)
     patch_signature_storage(src)
     patch_menus(src)
+    patch_photo(src)
+    patch_cjk_appearance(src)
+    patch_untrusted_insert(src)
+    patch_theme(src)
+    patch_ui(src)
     patch_icon(src)
     # 以啟動參數開 PDF（瀏覽器沒開時雙擊檔案）時，導覽早於轉址規則生效，走上游的備援：
     # 在 file: 頁面裡嵌 iframe，而第三方 iframe 不准開存檔視窗。本機 PDF 改成讓分頁本身
@@ -991,10 +1422,13 @@ def main():
         '      <header class="yj-header">\n'
         '        <img class="yj-logo" src="../icon128.png" alt="" width="40" height="40" />\n'
         "        <div>\n"
-        '          <h1 data-i18n="optionsTitle"></h1>\n'
+        '          <h1><span data-i18n="optionsTitle"></span> <small id="yinji-version" class="yj-version"></small></h1>\n'
         '          <p class="yj-sub" data-i18n="autoSaveNote"></p>\n'
         "        </div>\n"
         "      </header>\n"
+        '      <section class="yj-section">\n'
+        '        <a class="yj-button" href="../content/web/viewer.html" target="_blank" data-i18n="scanLink"></a>\n'
+        "      </section>\n"
         '      <section class="yj-section">\n'
         '        <h2 data-i18n="folderHeading"></h2>\n'
         '        <div class="yj-folder">\n'
@@ -1058,6 +1492,8 @@ def main():
         '"page": "options/options.html"\n',
         '"page": "options/options.html",\n    "open_in_tab": true\n',
     )
+    # 工具列圖示：點一下開空白檢視器（pdfstamp_background.js）。圖示沿用 manifest 的 icons，不加任何權限。
+    replace(manifest, '"manifest_version": 3,\n', '"manifest_version": 3,\n  "action": { "default_title": "__MSG_scanLink__" },\n')
     patch_encrypt(src)
     patch_privacy(src)
     patch_file_access(src)
@@ -1112,7 +1548,7 @@ def check_locales(dist):
 
 
 def check_options_page(dist, schema):
-    """選項頁（docs/options-redesign.md 第五節第 8 點）：版面檔、禁用寫法與 e2e 契約的元素都在。"""
+    """選項頁：版面檔、禁用寫法與 e2e 契約的元素都在。"""
     errors = []
     html = (dist / "options/options.html").read_text(encoding="utf-8")
     js = (dist / "options/options.js").read_text(encoding="utf-8")
@@ -1169,6 +1605,8 @@ def check_dist(dist):
         errors.append("manifest 不得有 alarms 權限")
     if perms - ALLOWED_PERMISSIONS:
         errors.append(f"manifest 有未審查的權限：{sorted(perms - ALLOWED_PERMISSIONS)}")
+    if manifest.get("action") != {"default_title": "__MSG_scanLink__"}:
+        errors.append(f"manifest 的 action 不是預期值（只開檢視器、沒有彈出視窗）：{manifest.get('action')}")
     if set(manifest.get("optional_permissions", [])):
         errors.append("manifest 不得有 optional_permissions")
     if set(manifest.get("host_permissions", [])) != ALLOWED_HOSTS:
@@ -1197,9 +1635,13 @@ def check_dist(dist):
         if (dist / gone).exists():
             errors.append(f"dist 不得有沙盒執行檔 {gone}")
     schema = json.loads((dist / "preferences_schema.json").read_text(encoding="utf-8"))
+    if schema.get("properties", {}).get("viewerCssTheme", {}).get("default") != 0:
+        errors.append("preferences_schema.json 的 viewerCssTheme 預設不是 0（跟隨系統）")
     if "enableScripting" in schema.get("properties", {}):
         errors.append("preferences_schema.json 仍有 enableScripting（使用者可從選項頁開啟 JavaScript）")
     viewer_js = (dist / "content/web/viewer.mjs").read_text(encoding="utf-8")
+    if "scrollPaddingTop" not in viewer_js:
+        errors.append("viewer.mjs 捲動沒有扣掉工具列高度")
     if not re.search(r'\["enableScripting", \{\s*value: false,\s*kind: OptionKind\.VIEWER\s*\}\]', viewer_js):
         errors.append("viewer.mjs 的 enableScripting 不是固定 false 的非偏好選項")
     if re.search(r"scriptingManager:\s*AppOptions\.get\(", viewer_js) or not re.search(r"scriptingManager:\s*null\b", viewer_js):
@@ -1232,6 +1674,21 @@ def check_dist(dist):
     if '"pdfjs-chrome-file-access-message"' not in viewer_js:
         errors.append("viewer.mjs 沒有設定檔案網址權限訊息的 data-l10n-id")
     errors += check_options_page(dist, schema)
+    for ident in THEME_IDS:
+        if f'id="{ident}"' not in viewer_html:
+            errors.append(f"viewer.html 缺外觀樣式依賴的 id={ident}")
+    # 「插入頁面／開啟」：按鈕與程式在檢視器、選項頁與工具列圖示指到檢視器、舊的輸入頁面已移除。
+    if 'id="pdfstampPhoto"' not in viewer_html or "pdfStampBindPhoto" not in viewer_js:
+        errors.append("檢視器缺「插入頁面」按鈕或程式")
+    if "function detectCorners(" not in viewer_js:
+        errors.append("viewer.mjs 缺自動抓邊（ext/edge_detect.js）")
+    if 'href="../content/web/viewer.html"' not in (dist / "options/options.html").read_text(encoding="utf-8"):
+        errors.append("options.html 缺開啟檢視器的入口")
+    if 'getURL("content/web/viewer.html")' not in (dist / "pdfstamp_background.js").read_text(encoding="utf-8"):
+        errors.append("工具列圖示沒有指到檢視器")
+    for name in ("scan.html", "scan.css", "scan.js"):
+        if (dist / "options" / name).exists():
+            errors.append(f"dist 不得有 options/{name}")
     # 已存簽章必須走自己的儲存類別（chrome.storage.local）；上游 localStorage 版不得留在檢視器。
     if "yinjiSignatures" not in viewer_js or re.search(r"localStorage\.setItem\(\s*KEY_STORAGE", viewer_js):
         errors.append("viewer.mjs 的簽章儲存不是 chrome.storage.local 版")

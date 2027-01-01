@@ -1,34 +1,35 @@
 /*
  * 印記 Yinji 選項頁樣式（Yinji 新增，Apache-2.0）。
- * 設計來源：docs/options-redesign.md。--y-* 語意 token 取自 veva-design v1.3.0 tokens.css 的實色材質，
- * 強調色用青碧（珊瑚紅是印章色，不當強調色）。深色避開色相 250°–360°。
+ * --y-* 語意 token 取自 veva-design v1.3.0 tokens.css 的實色材質，
+ * 強調色用藍，與檢視器的按鈕一致（珊瑚紅是印章色，不當強調色）。
  * 相容 Chrome 103：不用新式顏色函式與巢狀 CSS（檢查項見 patch.py check_options_page）。
  * 不載入任何外部資源。
  */
 
 :root {
   color-scheme: light; /* 選項頁固定淺色，不跟隨系統深色模式 */
-  --y-bg: #f0f8f5;
+  --y-bg: #f5f5f7;
   --y-field: #ffffff;
   --y-text: #1d1d1f;
-  --y-text-2: #3f4045;
-  --y-line: #7d8986; /* 控制項邊框，對頁底 >= 3:1 */
-  --y-hairline: #c3d3ce; /* 純分隔線（頁尾上方），非控制項 */
-  --y-accent: #008b80; /* 只用在非文字（勾選、箭頭）；文字用 --y-link */
-  --y-accent-fill: #037263; /* 主要按鈕、開關開啟，白字 */
+  --y-text-2: #4a4a4f;
+  --y-line: #86868b; /* 控制項邊框，對頁底 >= 3:1 */
+  --y-hairline: #d2d2d7; /* 純分隔線（頁尾上方），非控制項 */
+  --y-accent-fill: #0071e3; /* 主要按鈕、開關開啟，白字（與檢視器同一個藍） */
   --y-on-accent: #ffffff;
-  --y-focus: #00483f;
-  --y-link: #003e37;
-  --y-hover: #e3efeb;
-  --y-selected: #d4e8e3;
+  --y-focus: #0a84ff;
+  --y-link: #0062c4;
+  --y-fill: rgba(118, 118, 128, 0.14); /* 次要按鈕 */
+  --y-fill-hover: rgba(118, 118, 128, 0.26);
+  --y-hover: #ebebef;
+  --y-selected: #dcebfb;
   --y-warn-bg: #fce6c9;
   --y-warn-icon: #873f00;
   --y-bad-bg: #fbe3e1;
   --y-bad-icon: #a80016;
-  --y-note-bg: #e6efec;
+  --y-note-bg: #e8e8ed;
   --y-note-icon: #0156a9;
   --y-toast-bg: #1d1d1f;
-  --y-toast-text: #f0f8f5;
+  --y-toast-text: #f5f5f7;
   --y-shadow: rgba(0, 0, 0, 0.25);
 }
 
@@ -92,6 +93,12 @@ h1 {
   font-weight: 600;
 }
 
+.yj-version {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--y-text-2);
+}
+
 h2 {
   margin: 0 0 12px;
   font-size: 18px;
@@ -146,29 +153,32 @@ h2 {
   gap: 8px;
 }
 
+.yj-help + .yj-actions {
+  margin-top: 12px;
+}
+
 .yj-reset {
   margin-top: 16px;
 }
 
 /* 按鈕：主要只有「選擇資料夾」，其餘次要 */
 button {
-  min-height: 40px;
+  min-height: 36px;
   padding: 0 16px;
-  border: 1px solid var(--y-line);
-  border-radius: 10px;
-  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  background: var(--y-fill);
   color: var(--y-text);
   font: inherit;
   cursor: pointer;
-  transition: background-color 150ms, border-color 150ms;
+  transition: background-color 150ms;
 }
 
 button:hover {
-  background: var(--y-hover);
+  background: var(--y-fill-hover);
 }
 
 #pdfstamp-choose {
-  border-color: var(--y-accent-fill);
   background: var(--y-accent-fill);
   color: var(--y-on-accent);
 }
@@ -181,6 +191,22 @@ button:hover {
 :focus-visible {
   outline: 2px solid var(--y-focus);
   outline-offset: 2px;
+}
+
+/* 連到「圖片轉掃描檔」的按鈕樣式連結 */
+.yj-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 9px;
+  background: var(--y-fill);
+  color: var(--y-text);
+  text-decoration: none;
+}
+
+.yj-button:hover {
+  background: var(--y-fill-hover);
 }
 
 /* 文字、密碼欄 */
@@ -292,6 +318,16 @@ input[type="password"] {
   color: var(--y-bad-bg);
   content: "\2715";
   font-size: 11px;
+}
+
+/* 簽章檔狀態列沒有訊息時不露出空框（不用 display:none，role="status" 的內容才會被讀出）。 */
+#yinji-sig-status:empty {
+  position: absolute;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
 }
 
 .yj-indent {

@@ -34,4 +34,4 @@ function outputName(docFilename) {
   return `${base || "Untitled"}${SUFFIX}.pdf`.normalize("NFC");
 }
 
-export { outputName };
+export { cap, outputName };

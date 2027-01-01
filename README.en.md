@@ -2,11 +2,11 @@
 
 <h1 align="center">Yinji</h1>
 
-<p align="center"><strong>Stamp and sign PDFs. Save them encrypted. All on your own computer.</strong></p>
+<p align="center"><strong>Stamp, sign and encrypt PDFs, and straighten phone photos of paper into PDF pages. All on your own computer.</strong></p>
 
 <p align="center"><a href="README.md">繁體中文</a> · English · <a href="https://yinji.veva.dev/">Website</a> · <a href="https://yinji.veva.dev/privacy">Privacy Policy</a></p>
 
-Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as Chrome, Edge and Helium. Open a PDF in the browser, put your company seal or signature on it, and save it straight back to the original file. When the file is going to someone else, "Save encrypted" gives you an AES-256 encrypted copy that can be printed but not copied or edited. No printing, stamping and scanning, and no uploading the file to a website. Free and open source (Apache-2.0).
+Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as Chrome, Edge and Helium. Open a PDF in the browser, put your company seal or signature on it, and save it straight back to the original file. When the file is going to someone else, the lock button, "Save encrypted", gives you an AES-256 encrypted copy that can be printed but not copied or edited. If someone sends you a phone photo of a paper document, Yinji straightens it into an A4 PDF page you can print or stamp. No printing, stamping and scanning, and no uploading the file to a website. Free and open source (Apache-2.0).
 
 > ### 💛 Support Yinji
 >
@@ -20,12 +20,19 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 
 | 1. Stamp | 2. Save encrypted | 3. Recipients can view and print |
 |---|---|---|
-| ![The Image tab of the add-signature window, adding a sample company seal](assets/store/screenshot-en-2.png) | ![The open-password dialog shown when "ask every time" is selected](assets/store/screenshot-en-4.png) | ![Document Properties of the encrypted file: encrypted, only printing allowed](assets/store/screenshot-en-5.png) |
-| Open a PDF in your browser, add a seal or signature, then drag it into place and resize it. | Choose "Save encrypted". The stamp is flattened into the page and becomes part of its content, and the file is saved with AES-256 encryption and `-Yinji` added to its name. | The new file can be printed, while PDF readers block copying and editing. "Document Properties" shows the encryption and each permission. |
+| ![A fictitious quotation with a sample company seal and a signature, under the grouped toolbar](assets/store/screenshot-en-1.png) | ![The open-password dialog shown when "ask every time" is selected](assets/store/screenshot-en-4.png) | ![Document Properties of the encrypted file: encrypted, only printing allowed](assets/store/screenshot-en-5.png) |
+| Open a PDF in your browser, pick a seal or signature from the signature panel, then drag it into place and resize it. | Choose the lock button, "Save encrypted". The stamp is flattened into the page and becomes part of its content, and the file is saved with AES-256 encryption and `-Yinji` added to its name. | The new file can be printed, while PDF readers block copying and editing. "Document Properties" shows the encryption and each permission. |
+
+## Photos and inserted pages
+
+| Turn a photo into a PDF page | Insert it into a document |
+|---|---|
+| ![The photo panel: a phone photo of a fictitious document with its detected corners on the left, the straightened A4 page on the right](assets/store/screenshot-en-2.png) | ![A document after inserting a photo page, with both pages in the sidebar](assets/store/screenshot-en-3.png) |
+| A phone photo of a document: find the four corners, straighten, remove shadows, get one A4 page. | With a PDF open, a photo or another PDF is inserted after the current page. |
 
 ## Why Yinji
 
-**Your files stay on your computer.** Stamping, flattening and encryption all run locally, and your PDFs are never uploaded. No account, no telemetry, no ads; the extension connects to no server of ours or of any third party, and a PDF on the web is downloaded only from the site that hosts it. A contract or a quotation does not have to go to an online tool just to get a stamp on it.
+**Your files stay on your computer.** Photo conversion, stamping, flattening and encryption all run locally, and your PDFs and photos are never uploaded. No account, no telemetry, no ads; the extension connects to no server of ours or of any third party, and a PDF on the web is downloaded only from the site that hosts it. A contract or a quotation does not have to go to an online tool just to get a stamp on it.
 
 **Stamps are flattened into the page when you save encrypted.** With "Save encrypted", the stamp is flattened into the page and becomes part of the page content, no longer an object that can be moved or deleted. A normal save back to the original (⌘S / Ctrl+S) does not flatten; the stamp stays an annotation object in the PDF.
 
@@ -42,18 +49,22 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 | Print, stamp, scan, then send | Stamp in the browser and save back to the original file |
 | Upload the file to an online stamping or encryption site | Everything runs locally; the file passes through no server |
 | The recipient can still move the stamp or change the content | With "Save encrypted", the stamp is flattened and the copy is encrypted, print-only |
+| Someone sends a skewed, shadowed phone photo of a document | Straighten it, remove shadows, and get an A4 PDF page to print or insert into the original document |
 | Not sure what the encryption actually locked | "Document Properties" lists encryption, open password and permissions |
 
 ## Features
 
 - **Three ways to sign**: type it, draw it, or use an image as a seal. Image seals keep their original colors and transparency and can be moved and resized; typed and drawn signatures are black. Save the ones you use often (up to 5; very large image seals are scaled down) and pick them again next time.
+- **CJK text in notes and forms**: Chinese and Japanese text typed with the text tool or into form fields shows up in other readers after saving or encrypting (it is written as an image, so other apps cannot select it).
+- **Grouped toolbar**: viewing, marking up and output, with a blue "Save" as the main button; in narrow windows, what does not fit moves to the Tools menu.
 - **Save back to the original**: for a local PDF, ⌘S / Ctrl+S saves back to the original once you pick it in the system save dialog and confirm replacing it, and warns you if you saved somewhere else and the original is unchanged.
 - **Encrypted save**: AES-256, printable, no copying or editing, stamps flattened, `-Yinji` added to the file name. The original is left alone unless you pick it in the save dialog and confirm replacing it.
 - **Open password, three choices**: none (default; recipients just open the file), ask every time you save, or one fixed password.
 - **Owner password (optional)**: used to lift the restrictions later. If you leave it empty, a random one is used each time and not kept.
 - **Web and local PDFs**: both open in the same viewer.
+- **Insert pages / Open**: the viewer toolbar button reads "Insert pages" when a document is open and "Open" when nothing is open, and accepts both photos and PDFs. A JPG, PNG or WebP photo becomes one PDF page (a new PDF, or inserted after the current page). A PDF is inserted in full after the current page (or simply opened); encrypted or unreadable PDFs are not inserted. For photos, the paper corners are detected automatically (drag them if wrong), you can rotate by 90°, "Remove shadows" is on by default (check colors and faint content), and the page is A4.
 - **Three interface languages**: Traditional Chinese, English and Japanese, following your browser's interface language.
-- **Light and dark**: the options page follows your system; the viewer is dark by default and can be set to light or to follow the system in the options.
+- **Light and dark**: the options page is always light; the viewer follows the system by default and can be fixed to light or dark in the options.
 
 ### Please note
 
@@ -63,6 +74,8 @@ Yinji is clear about what it does and does not do:
 - The copy and edit restrictions depend on PDF readers honoring them. Mainstream readers do, but this is not DRM.
 - A password you type at save time is not stored. If you forget it, that file cannot be opened.
 - Without an owner password, the restrictions on that encrypted file can never be lifted later; keep your unencrypted stamped original.
+- One file at a time; a photo becomes one page. Automatic corner detection is not always right (drag the corners; it often misses paper on a white desk or overlapping sheets) and there is no text recognition (OCR). Convert iPhone HEIC photos to JPG first. Pages cannot be inserted into an encrypted PDF, nor can an encrypted PDF be inserted; inserting pages into a digitally signed PDF invalidates the signature (you are asked first).
+- An inserted PDF keeps all its pages, but its attachments and embedded scripts are not carried over.
 - "Document Properties" only shows whether a digital signature is present; it does not check validity. A Yinji stamp is an image or handwriting, not a digital signature.
 
 ## Install
@@ -81,8 +94,10 @@ Requires a Chromium-based browser, version 103 or later.
 
 ## Using it
 
-Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or the download button) → pick the original file in the save dialog and confirm replacing it. To hand someone an encrypted copy, use "Save encrypted" in the toolbar.
+Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or the blue "Save" button) → pick the original file in the save dialog and confirm replacing it. To hand someone an encrypted copy, use "Save encrypted" in the toolbar.
 
+- Signatures and seals are picked from a sheet that slides down from the toolbar: click one to place it; "Manage" shows the delete buttons; "Cancel" or Esc closes it.
+- In narrow windows, functions that do not fit in the toolbar move to the Tools menu.
 - The drop-down panels of the signature, highlight, text, draw and image tools close when you click elsewhere (you stay in that editing mode); click the tool button again to reopen.
 - Saved stamps and signatures live only in this browser, are not synced to other browsers or computers, and are deleted if you remove the extension. If one cannot be written, you are told it was not saved; it is still placed on the page. Deleting a saved one asks for confirmation.
 - Switching browser or computer: export under "Signature file" on the options page and import it on the other side. Importing only adds; it never overwrites or deletes, skips identical items and anything beyond 5, and tells you how many. The exported file contains your signature images and is not encrypted, so keep it as safe as your seal.
@@ -107,6 +122,8 @@ Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or th
 | `storage` | Keeps your stamps and signatures (`chrome.storage.local`) and the optional passwords on your device; viewer preferences follow your browser's sync setting |
 
 Host access covers http, https and file, because a PDF can be on any website or on your disk and the domains cannot be listed in advance. See the [Privacy Policy](https://yinji.veva.dev/privacy) for the full text.
+
+Paper documents: click the Yinji toolbar icon (under the puzzle-piece menu if it is not pinned; the "Open a photo or PDF" button on the options page works too) to open an empty viewer → "Open a photo or PDF" (or drop the file there) → drag the four corners if needed → "Create PDF" ("Insert after page" when a PDF is open) → stamp, sign, then save or save encrypted. The original image is only read into memory; it is not uploaded or stored. A PDF opened this way, or made from a photo, has no original location, so saving downloads a copy instead of writing back to a file (open the file directly in the browser if you want to save back).
 
 ## How encrypted save works
 

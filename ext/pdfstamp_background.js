@@ -5,3 +5,7 @@ chrome.storage.local.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }).catch
 // 2026-12-11 移除的功能：檔名後綴、除錯模式。
 chrome.storage.local.remove(["yinjiSuffix", "yinjiDebug"]);
 chrome.runtime.onStartup.addListener(() => {}); // 瀏覽器啟動時叫醒，執行上面的清除
+// 點工具列的印記圖示：開空白檢視器分頁（tabs.create 不需要 tabs 權限）。
+chrome.action.onClicked.addListener(() => {
+  chrome.tabs.create({ url: chrome.runtime.getURL("content/web/viewer.html") });
+});

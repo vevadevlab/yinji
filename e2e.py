@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """端對端驗收：Chromium 系瀏覽器 headless（Mac 用 EGO LITE、Windows 用 Edge，以 YINJI_BROWSER 指定）＋全新暫存設定檔，系統存檔視窗以假的 picker 代替。
 
-用法：uv run --with playwright --with pymupdf --with pillow python e2e.py <擴充目錄>
+用法：uv run --with playwright --with pymupdf --with pillow --with pypdfium2 python e2e.py <擴充目錄>
 """
 
 import os
 import re
 import atexit
 import base64
+import contextlib
 import datetime
 import functools
 import http.server
@@ -24,8 +25,9 @@ import urllib.parse
 from pathlib import Path
 
 import pymupdf
+import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
 from stamp import stamp
 
@@ -246,14 +248,21 @@ def extension_errors(context, label):
         ID,
     )
     page.close()
+    # 「No available adapters.」是沒有 GPU 的環境（headless 容器）裡，上游 pdf.js 開文件時試 WebGPU 的提示。
+    # 「Failed to create WebGPU Context Provider」是 Chromium 在 GPU 行程給不出 WebGPU context 時的警告（requestAdapter 回 null，pdf.js 退回一般畫布）；
+    # Windows 的 EGO headless 不載入任何擴充功能也偶發（2026-12-31 實測）。
     # 「JavaScript support is not enabled」是 JS 測試檔（故意帶 JavaScript）依設計關閉後的提示。
     # 「Digital signatures validation is not supported」是上游開啟含簽章 PDF 時固定印的提示（文件內容的簽章測試檔）。
     # 「寫入失敗」那項是故意製造的真錯誤；測試 PDF 不嵌中文字型（用來驗中文顯示），
     # pdf.js 對這類文件內容會提示缺系統字型。其他一律算失敗。
     errors = [
         e for e in errors
-        if "disk full" not in e and not e.startswith(("Warning: Cannot load system font:", "Warning: JavaScript support is not enabled",
-                                                    "Warning: Digital signatures validation is not supported"))
+        if "disk full" not in e and e not in ("No available adapters.", "Failed to create WebGPU Context Provider") and not e.startswith(("Warning: Cannot load system font:", "Warning: JavaScript support is not enabled",
+                                                    "Warning: Digital signatures validation is not supported",
+                                                    # 中文文字註記存檔時，上游 pdf.js 找不到 Helv 字型的提示（加照片群組的合併測試）。
+                                                    'Warning: Font "Helv" is not available',
+                                                    # 插入壞檔的測試：上游 pdf.js 嘗試修復時的提示。
+                                                    "Warning: Indexing all PDF objects"))
     ]
     check(f"擴充功能錯誤清單是空的（{label}）", not errors, " | ".join(errors)[:600])
 
@@ -657,7 +666,22 @@ def cleanup_tests(pw, work):
           image.src = url;
         })))""",
         [*(f"../{path}" for path in manifest["icons"].values()), settings.get_attribute("link[rel=icon]", "href")])
-    check("固定圖示可載入、沒有 action", "action" not in manifest and sorted(icons) == [16, 48, 48, 128], str(icons))
+    shown = settings.inner_text("#yinji-version")
+    check("選項頁標題旁顯示 manifest 版號", shown == "v" + manifest["version"], f"{shown} / {manifest['version']}")
+    settings.locator(".yj-header").screenshot(path=SHOTS / "3-設定頁-標題版號.png")
+    check("固定圖示可載入", sorted(icons) == [16, 48, 48, 128], str(icons))
+    check("工具列圖示：manifest 有 action、沒有彈出視窗", manifest.get("action") == {"default_title": "開啟照片或 PDF"},
+          str(manifest.get("action")))
+    check("工具列圖示：權限清單沒有增加",
+          sorted(manifest["permissions"]) == ["declarativeNetRequestWithHostAccess", "storage", "webNavigation", "webRequest"],
+          str(manifest["permissions"]))
+    scan = open_from_icon(context)
+    if scan is None:
+        print("略過 工具列圖示：onClicked 開檢視器（Mac 的 EGO 觸發不了事件，此項在 Linux 驗）")
+    else:
+        scan.wait_for_load_state()
+        check("工具列圖示：onClicked 開檢視器", scan.url == f"chrome-extension://{ID}/content/web/viewer.html", scan.url)
+        scan.close()
     settings.evaluate(
         """async () => {
           await chrome.storage.local.set({ yinjiOpenMode: "fixed", yinjiOpenPassword: "舊密碼", yinjiSuffix: "-舊",
@@ -1544,6 +1568,13 @@ def encrypt_tests(pw, work):
     page.evaluate("() => { window.__saved = null; window.__calls = []; window.__alerts = []; }")
     page.click("#pdfstampEncrypt")
     page.wait_for_selector("#pdfstampPasswordDialog[open]")
+    SHOTS.mkdir(exist_ok=True)
+    page.screenshot(path=SHOTS / "ui-密碼框.png")
+    below = page.locator("#pdfstampPromptCancel").bounding_box()
+    above = page.locator("#pdfstampPromptOk").bounding_box()
+    # 2026-12-31 改版：單一藍色主按鈕整列在上，「取消」是下方的文字按鈕。
+    check("密碼框：主按鈕在上、取消在下，同寬", above["y"] + above["height"] <= below["y"]
+          and abs(below["x"] - above["x"]) < 1 and abs(below["width"] - above["width"]) < 1, f"{above} {below}")
     check("每次輸入：先問密碼、此時還沒開存檔視窗", page.evaluate("window.__calls.length") == 0)
     check("對話框顯示警語", "忘記就無法開啟" in page.inner_text("#pdfstampPromptWarning"))
     page.screenshot(path=SHOTS / "9-開啟密碼對話框.png")
@@ -1552,6 +1583,10 @@ def encrypt_tests(pw, work):
     page.fill("#pdfstampPw1", "aaa")
     page.fill("#pdfstampPw2", "bbb")
     page.click("#pdfstampPromptOk")
+    placed = page.evaluate("""() => [document.getElementById('pdfstampPromptError').previousElementSibling.id,
+      document.getElementById('pdfstampPw2').getAttribute('aria-invalid'),
+      document.getElementById('pdfstampPw1').getAttribute('aria-invalid')]""")
+    check("密碼框：錯誤寫在出錯欄位下方", placed == ["pdfstampPw2", "true", None], str(placed))
     check("兩次輸入不一致時擋下", "不一致" in page.inner_text("#pdfstampPromptError")
           and page.is_visible("#pdfstampPasswordDialog"))
     # 章是選取狀態時，密碼欄的按鍵與貼上不得被編輯器拿去用。
@@ -1898,7 +1933,7 @@ def contrast(fg, bg):
 
 # 選項頁的顏色對比：以瀏覽器算出的 computed color 為準（淺深色各自）。文字 >= 4.5，控制項邊框對所在底色 >= 3。
 CONTRAST_JS = """() => {
-  const parse = s => { const m = s.match(/[\\d.]+/g).map(Number); return { c: m.slice(0, 3), a: m.length > 3 ? m[3] : 1 }; };
+  const parse = s => { const m = s.match(/[0-9.]+/g).map(Number); return { c: m.slice(0, 3), a: m.length > 3 ? m[3] : 1 }; };
   const bgOf = el => {
     const layers = [];
     for (let e = el; e; e = e.parentElement) {
@@ -1967,6 +2002,8 @@ def options_layout_tests(settings, code, label):
         if width == 375:
             overflow["light"] = settings.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
         settings.screenshot(path=SHOTS / f"3-設定頁-{code}-light-{width}.png", full_page=True)
+    status = settings.evaluate("(() => { const e = document.querySelector('#yinji-sig-status'); return [e.textContent, e.offsetHeight]; })()")
+    check(f"選項頁：簽章檔狀態列沒訊息時不露出空框：{label}介面", status == ["", 0], str(status))
     # 模擬深色系統：選項頁背景仍是淺色
     settings.emulate_media(color_scheme="dark")
     settle(settings)
@@ -2001,6 +2038,50 @@ def options_layout_tests(settings, code, label):
     settings.check('input[name="yinji-open"][value="none"]')
     settings.set_viewport_size({"width": 1280, "height": 720})
     settle(settings)
+
+
+TOOLBAR_OVERFLOW = """() => {
+          const boxes = [...document.querySelectorAll('#toolbarViewer button, #toolbarViewer input, #toolbarViewer select')]
+            .filter(n => !n.closest('.doorHanger, .doorHangerRight, #viewsManager'))
+            .map(n => [n.id, n.getBoundingClientRect()]).filter(([, r]) => r.width);
+          const out = boxes.filter(([, r]) => r.left < 0 || r.right > innerWidth).map(([id]) => id);
+          boxes.sort((a, b) => a[1].left - b[1].left);
+          const overlap = boxes.slice(1).filter(([, r], i) => r.left < boxes[i][1].right - 1).map(([id]) => id);
+          return [...out, ...overlap];
+        }"""
+# 下拉選單收合時，放不下文字的選項（量字寬對內容區寬度）。
+TRUNCATED = """id => {
+  const select = document.getElementById(id), style = getComputedStyle(select);
+  const pen = document.createElement("canvas").getContext("2d");
+  pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  return [...select.options].filter(o => !o.hidden && pen.measureText(o.textContent.trim()).width > room)
+    .map(o => `${o.textContent.trim()} ${Math.ceil(pen.measureText(o.textContent.trim()).width)}>${Math.floor(room)}`);
+}"""
+
+
+def zoom_text_tests(viewer, label):
+    """各寬度下，縮放比例（工具列或「更多」選單）的每個選項都完整顯示，工具列不擠壞。"""
+    viewer.wait_for_function("() => [...document.getElementById('scaleSelect').options].every(o => o.textContent.trim())")
+    original = viewer.viewport_size or {"width": 1280, "height": 720}
+    cut, over = {}, {}
+    for width in (1280, 1100, 1081, 1080, 1001, 1000, 961, 960, 901, 900, 800, 751, 750, 700, 691, 690, 640, 600, 561, 560, 500):
+        viewer.set_viewport_size({"width": width, "height": 800})
+        viewer.wait_for_timeout(250)
+        menu = not viewer.is_visible("#scaleSelect")
+        if menu:
+            viewer.click("#secondaryToolbarToggleButton")
+            viewer.wait_for_selector("#pdfstampScaleSelect", state="visible")
+        found = viewer.evaluate(TRUNCATED, "pdfstampScaleSelect" if menu else "scaleSelect")
+        if menu:
+            viewer.click("#secondaryToolbarToggleButton")
+        if found:
+            cut[width] = found[:3]
+        if crowded := viewer.evaluate(TOOLBAR_OVERFLOW):
+            over[width] = crowded
+    viewer.set_viewport_size(original)
+    check(f"縮放比例每個選項文字完整：{label}介面", not cut, str(cut))
+    check(f"縮放比例各寬度工具列不爆版、不重疊：{label}介面", not over, str(over))
 
 
 def language_tests(pw, work, ui):
@@ -2059,6 +2140,7 @@ def language_tests(pw, work, ui):
     viewer_language = viewer.evaluate("PDFViewerApplication.l10n.getLanguage()")
     check(f"檢視器語言與瀏覽器介面語言一致：{label}介面",
           ui_language.startswith(code) and viewer_language.lower() == ui_language.lower(), f"介面 {ui_language}／檢視器 {viewer_language}")
+    zoom_text_tests(viewer, label)
     # 圖片分頁未選圖的畫面：不得出現「上傳」（與「檔案不離開電腦」的主張一致）。
     viewer.click("#editorSignatureButton")
     time.sleep(1)
@@ -2200,6 +2282,22 @@ def menu_tests(pw, work):
 
     # 右上「工具」次要選單
     page = open_pdf(context, pdf)
+    SHOTS.mkdir(exist_ok=True)
+    page.screenshot(path=SHOTS / "ui-閱讀.png")
+    page.click("#secondaryToolbarToggleButton")
+    page.screenshot(path=SHOTS / "ui-更多選單.png")
+    page.click("#secondaryToolbarToggleButton")
+    page.set_viewport_size({"width": 600, "height": 900})
+    page.screenshot(path=SHOTS / "ui-閱讀-600.png")
+    edge = page.locator("#secondaryToolbarToggleButton").bounding_box()
+    check("600px：更多選單按鈕在畫面內", edge["x"] + edge["width"] <= 600, str(edge))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    with viewer_theme(context, 1):
+        light = open_pdf(context, pdf)
+        light.screenshot(path=SHOTS / "ui-閱讀-淺色.png")
+        light.click("#secondaryToolbarToggleButton")
+        light.screenshot(path=SHOTS / "ui-更多選單-淺色.png")
+        light.close()
     page.click("#viewsManagerToggleButton")
     for label, outside in (("頁面", click_page), ("工具列", lambda: page.click("#pageNumber")),
                            ("側欄", lambda: page.locator("#viewsManagerContent").click(position={"x": 5, "y": 300}))):
@@ -2284,12 +2382,315 @@ def menu_tests(pw, work):
     if not page.is_visible("#editorSignatureParamsToolbar"):
         page.click("#editorSignatureButton")
     page.once("dialog", lambda d: d.accept())
-    page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.click()
+    delete_saved(page)
     page.wait_for_timeout(500)
     check("配額占滿後仍可刪除已存的章", not page.evaluate(STORED_SIGNATURES) and not errors, str(errors))
     page.evaluate("chrome.storage.local.remove('e2eFiller')")
     page.close()
+    ui_tests(context, work, seal)
+    sidebar_tests(context, work)
     context.close()
+
+
+# 工具列下緣（視窗座標）：內容從工具列下方通過，跳頁、搜尋、縮放後目標都要在它下面。
+TOOLBAR_BOTTOM = "document.getElementById('toolbarContainer').getBoundingClientRect().bottom"
+# 第 n 頁內容（扣掉 pdf.js 頁框的透明邊）相對工具列下緣的距離。
+PAGE_GAP = f"""n => {{
+  const page = document.querySelector(`.page[data-page-number="${{n}}"]`);
+  return page.getBoundingClientRect().top + page.clientTop - {TOOLBAR_BOTTOM};
+}}"""
+# 工具列與「更多」選單裡看得到、點得到（在視窗內且沒被蓋住）的控制項 id。
+REACHABLE = """ids => ids.filter(id => {
+  const node = document.getElementById(id);
+  if (!node) return false;
+  const r = node.getBoundingClientRect();
+  if (r.width < 16 || r.height < 16 || r.left < 0 || r.right > innerWidth || r.top < 0) return false;
+  node.scrollIntoView({ block: "nearest" });
+  const b = node.getBoundingClientRect();
+  const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+  return node === hit || node.contains(hit);
+})"""
+# 功能 → 任一個控制項到得了就算（工具列或「更多」選單）。
+FUNCTIONS = {
+    "側欄": ["viewsManagerToggleButton"], "搜尋": ["viewFindButton"], "頁碼": ["pageNumber"],
+    "上一頁": ["previous", "pdfstampPrevious"], "下一頁": ["next", "pdfstampNext"],
+    "放大縮小": ["zoomInButton", "pdfstampScaleSelect"], "縮放比例": ["scaleSelect", "pdfstampScaleSelect"],
+    "簽章": ["editorSignatureButton"], "螢光": ["editorHighlightButton"], "文字": ["editorFreeTextButton"],
+    "手繪": ["editorInkButton"], "圖片": ["editorStampButton"], "插入頁面": ["pdfstampPhoto"],
+    "列印": ["printButton", "secondaryPrint"], "儲存": ["downloadButton", "secondaryDownload"],
+    "加密另存": ["pdfstampEncrypt", "pdfstampSecondaryEncrypt"], "更多": ["secondaryToolbarToggleButton"],
+}
+
+
+def make_long_pdf(path):
+    with pymupdf.open() as document:
+        for number in range(1, 7):
+            page = document.new_page()
+            page.insert_text((72, 90), f"Page {number} heading", fontsize=20)
+            page.insert_text((72, 120), "body line", fontsize=12)
+            if number in (3, 5):
+                page.insert_text((72, 60), "needle" , fontsize=14)
+        document.save(path)
+
+
+def ui_tests(context, work, seal):
+    """內容通過工具列下方、窄視窗功能可到達、簽章 sheet、深淺色。"""
+    pdf = work / "長文件.pdf"
+    make_long_pdf(pdf)
+    page = open_pdf(context, pdf)
+    check("開檔：第一頁在工具列下方", page.evaluate(PAGE_GAP, 1) >= 0, str(page.evaluate(PAGE_GAP, 1)))
+
+    def at_top(label, number):
+        page.wait_for_timeout(700)
+        gap, current = page.evaluate(PAGE_GAP, number), page.evaluate("PDFViewerApplication.page")
+        check(f"{label}：第 {number} 頁頂端貼在工具列下方、沒被蓋住", -1 <= gap <= 12 and current == number,
+              f"距離={gap} 目前頁={current}")
+
+    page.fill("#pageNumber", "4")
+    page.press("#pageNumber", "Enter")
+    at_top("輸入頁碼跳頁", 4)
+    page.click("#next")
+    at_top("下一頁按鈕", 5)
+    page.locator('#viewsManager .thumbnailImageContainer').nth(2).click()  # 多頁文件預設已開縮圖窗格
+    at_top("點側欄縮圖", 3)
+    top = page.locator("#viewsManager").bounding_box()["y"]
+    check("側欄在工具列下方", top >= page.evaluate(TOOLBAR_BOTTOM) - 1, str(top))
+    page.click("#viewsManagerToggleButton")
+    for number, scale in ((3, "1.5"), (3, "0.75"), (3, "page-width")):
+        page.evaluate("s => (PDFViewerApplication.pdfViewer.currentScaleValue = s)", scale)
+        at_top(f"縮放 {scale} 保持位置", number)
+    page.evaluate("PDFViewerApplication.pdfViewer.currentScaleValue = 'page-fit'")
+    page.wait_for_timeout(700)
+    fit = page.evaluate(f"""() => {{
+      const node = document.querySelector('.page[data-page-number="3"]');
+      return [node.clientHeight, innerHeight - {TOOLBAR_BOTTOM}];
+    }}""")
+    check("整頁顯示：整頁高度塞得進工具列下方", fit[0] <= fit[1], str(fit))
+    at_top("整頁顯示", 3)
+    page.evaluate("PDFViewerApplication.pdfViewer.currentScaleValue = 'auto'")
+    page.wait_for_timeout(500)
+    page.evaluate("document.getElementById('viewerContainer').scrollTop += 300")
+    page.wait_for_timeout(500)
+    under = page.evaluate(f"""() => {{
+      const top = document.querySelector('.page[data-page-number="3"]').getBoundingClientRect().top;
+      return [top, {TOOLBAR_BOTTOM}, !!document.elementFromPoint(20, 20).closest("#toolbarContainer")];
+    }}""")
+    check("捲動時內容從工具列下方通過（工具列在上層）", under[0] < under[1] and under[2], str(under))
+
+    page.evaluate("PDFViewerApplication.page = 1")
+    page.click("#viewFindButton")
+    page.fill("#findInput", "needle")
+    for index, label in enumerate(("第一筆", "下一筆")):
+        page.press("#findInput", "Enter")
+        page.wait_for_selector(".textLayer .highlight.selected", timeout=LOAD_WAIT_MS)
+        page.wait_for_timeout(900)
+        found = page.evaluate(f"""() => {{
+          const hit = document.querySelector('.textLayer .highlight.selected').getBoundingClientRect();
+          const bar = document.getElementById('findbar').getBoundingClientRect();
+          return [hit.top, hit.bottom, {TOOLBAR_BOTTOM}, bar.bottom, hit.left, bar.right, innerHeight];
+        }}""")
+        top_, bottom, toolbar, bar_bottom, left, bar_right, height = found
+        check(f"搜尋{label}：結果沒被工具列或搜尋列蓋住",
+              top_ >= toolbar and bottom <= height and (top_ >= bar_bottom or left >= bar_right), str(found))
+    page.click("#viewFindButton")
+
+    every = sorted({i for ids in FUNCTIONS.values() for i in ids})
+    for width in (1280, 1000, 750, 600, 500):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(600)
+        direct = set(page.evaluate(REACHABLE, every))
+        page.click("#secondaryToolbarToggleButton")
+        page.wait_for_selector("#secondaryToolbar", state="visible")
+        in_menu = set(page.evaluate(REACHABLE, every))
+        if width in (750, 600, 500):
+            page.screenshot(path=SHOTS / f"ui-更多選單-{width}.png")
+        page.click("#secondaryToolbarToggleButton")
+        missing = [name for name, ids in FUNCTIONS.items() if not (direct | in_menu) & set(ids)]
+        check(f"{width}px：每個功能在工具列或「更多」選單到得了", not missing, str(missing))
+        over = page.evaluate(TOOLBAR_OVERFLOW)
+        check(f"{width}px：工具列不爆版、控制項不重疊", not over, str(over))
+        page.screenshot(path=SHOTS / f"ui-工具列-{width}.png")
+    # 選單裡的上一頁、下一頁、縮放比例真的有作用（500px 時工具列上沒有）。
+    page.evaluate("PDFViewerApplication.page = 2")
+    page.click("#secondaryToolbarToggleButton")
+    page.click("#pdfstampNext")
+    page.wait_for_timeout(500)
+    after_next = page.evaluate("PDFViewerApplication.page")
+    page.click("#pdfstampPrevious")
+    page.wait_for_timeout(500)
+    page.select_option("#pdfstampScaleSelect", "0.5")
+    page.wait_for_timeout(500)
+    after = page.evaluate("[PDFViewerApplication.page, PDFViewerApplication.pdfViewer.currentScale]")
+    check("「更多」選單：下一頁、上一頁、縮放比例有作用", after_next == 3 and after == [2, 0.5], f"{after_next} {after}")
+    page.click("#secondaryToolbarToggleButton")
+    page.set_viewport_size({"width": 1280, "height": 900})
+
+    page.evaluate("PDFViewerApplication.page = 1")
+    add_image(page, seal)
+    page.wait_for_selector(".stampEditor canvas")
+    state = lambda: page.evaluate("""() => ({
+      open: !document.getElementById('editorSignatureParamsToolbar').classList.contains('hidden'),
+      scrim: !document.getElementById('pdfstampScrim').hidden,
+      focus: document.activeElement.id,
+      mode: document.getElementById('editorSignatureButton').classList.contains('toggled'),
+      expanded: document.getElementById('editorSignatureButton').getAttribute('aria-expanded'),
+    })""")
+
+    def open_sheet():
+        if not page.is_visible("#editorSignatureParamsToolbar"):
+            page.click("#editorSignatureButton")
+        page.wait_for_selector(".toolbarAddSignatureButton", state="visible")
+        page.wait_for_timeout(400)
+
+    check("加入新簽章後 sheet 收起（章看得到）", not state()["open"] and not state()["scrim"], str(state()))
+    open_sheet()
+    sheet = page.locator("#editorSignatureParamsToolbar").bounding_box()
+    shown = state()
+    check("簽章 sheet：從工具列下緣滑出、背景變暗、焦點移入", shown["open"] and shown["scrim"]
+          and shown["focus"] == "editorSignatureParamsToolbar"
+          and abs(sheet["y"] - page.evaluate(TOOLBAR_BOTTOM)) <= 1, f"{shown} {sheet}")
+    card = page.locator(".toolbarAddSignatureButton").first.bounding_box()
+    check("簽章 sheet：大縮圖卡片", card["width"] >= 150 and card["height"] >= 120, str(card))
+    check("簽章 sheet：平常不顯示刪除鈕", not page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.is_visible())
+    page.screenshot(path=SHOTS / "ui-簽章sheet.png")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    closed = state()
+    check("簽章 sheet：Esc 關閉、焦點回工具鈕、仍在簽章模式", not closed["open"] and not closed["scrim"]
+          and closed["focus"] == "editorSignatureButton" and closed["mode"] and closed["expanded"] == "false", str(closed))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
+    check("簽章 sheet：焦點在工具鈕上按 Enter 重新打開", state()["open"], str(state()))
+    page.keyboard.press("Tab")
+    check("簽章 sheet：Tab 從「取消」開始", state()["focus"] == "pdfstampSheetCancel", str(state()))
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    check("簽章 sheet：「取消」關閉", not state()["open"] and state()["focus"] == "editorSignatureButton", str(state()))
+    open_sheet()
+    stamps = page.locator(".stampEditor").count()
+    page.click("#pdfstampSheetManage")
+    check("簽章 sheet：「管理」顯示刪除鈕",
+          page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.is_visible())
+    page.locator(".toolbarAddSignatureButton").first.click()
+    page.wait_for_timeout(500)
+    check("簽章 sheet：管理中點卡片不放章", page.locator(".stampEditor").count() == stamps and state()["open"])
+    page.click("#pdfstampSheetManage")
+    page.locator(".toolbarAddSignatureButton").first.click()
+    page.wait_for_function("n => document.querySelectorAll('.stampEditor').length > n", arg=stamps)
+    check("簽章 sheet：點卡片放章並收起", not state()["open"] and not state()["scrim"], str(state()))
+    open_sheet()
+    page.mouse.click(40, 860)
+    page.wait_for_timeout(300)
+    check("簽章 sheet：點暗背景收起", not state()["open"] and not state()["scrim"], str(state()))
+    page.close()
+
+    colors_of = lambda target: target.evaluate("""() => [document.body,
+      document.getElementById('toolbarContainer')].map((n, i) =>
+        getComputedStyle(n, i ? '::before' : null).backgroundColor.match(/[0-9.]+/g).slice(0, 3).map(Number))""")
+    page = open_pdf(context, pdf)
+    for scheme, good in (("light", lambda v: min(v) > 220), ("dark", lambda v: max(v) < 80)):
+        page.emulate_media(color_scheme=scheme)
+        page.wait_for_timeout(500)
+        found = colors_of(page)
+        check(f"預設主題跟隨系統：系統{'淺' if scheme == 'light' else '深'}色時檢視器與工具列同色系",
+              all(good(v) for v in found), str(found))
+        page.screenshot(path=SHOTS / f"ui-主題-{scheme}.png")
+    page.close()
+    with viewer_theme(context, 2):
+        page = open_pdf(context, pdf)
+        page.emulate_media(color_scheme="light")
+        page.wait_for_timeout(500)
+        found = colors_of(page)
+        check("自己設成深色的不受系統影響", all(max(v) < 80 for v in found), str(found))
+        page.close()
+
+
+# 整頁不可捲（有任何元素超出視窗，捲輪到底或 scrollIntoView 就會把工具列捲走）。
+PAGE_SCROLL = f"""() => {{
+  const root = document.scrollingElement;
+  return [root.scrollHeight - root.clientHeight, root.scrollTop, {TOOLBAR_BOTTOM}];
+}}"""
+SIDEBAR = "() => PDFViewerApplication.viewsManager.visibleView"  # 0 關、1 縮圖、2 大綱
+
+
+def sidebar_tests(context, work):
+    """多頁預設開縮圖窗格；任何方式捲動都看得到工具列。"""
+    one, many, outline = work / "單頁.pdf", work / "多頁.pdf", work / "大綱.pdf"
+    make_pdf(one)
+    make_long_pdf(many)
+    with pymupdf.open() as document:  # 和「多頁」分開產生：檢視紀錄依文件指紋存
+        for number in range(3):
+            document.new_page().insert_text((72, 90), f"Outline page {number}")
+        document.set_toc([[1, "one", 1]])
+        document.set_pagemode("UseOutlines")
+        document.save(outline)
+
+    def view(page):
+        page.wait_for_timeout(1000)
+        return page.evaluate(SIDEBAR)
+
+    def toolbar(page, label):
+        page.wait_for_timeout(700)
+        over, top, bottom = page.evaluate(PAGE_SCROLL)
+        check(f"{label}：整頁不可捲、工具列看得到", over <= 0 and top == 0 and bottom > 40, f"超出={over} 捲動={top} 工具列下緣={bottom}")
+
+    def insert(page, count):
+        page.set_input_files("#pdfstampPhotoFile", str(many))
+        page.wait_for_function("n => PDFViewerApplication.pagesCount === n", arg=count)
+
+    page = open_pdf(context, outline)
+    check("PDF 指定 PageMode：照它開大綱", view(page) == 2, str(view(page)))
+    page.close()
+    page = open_pdf(context, one)
+    check("單頁文件：不開縮圖窗格", view(page) == 0, str(view(page)))
+    insert(page, 7)
+    check("插入後變多頁：開縮圖窗格", view(page) == 1, str(view(page)))
+    page.click("#viewsManagerToggleButton")
+    view(page)
+    insert(page, 13)
+    check("手動關掉後再插入：不自動彈開", view(page) == 0, str(view(page)))
+    page.close()
+
+    page = open_pdf(context, many)
+    check("開檔就多頁：開縮圖窗格", view(page) == 1, str(view(page)))
+    if page.evaluate(SIDEBAR) == 0:  # 上一項失敗時仍要在窗格開著的狀態驗捲動
+        page.click("#viewsManagerToggleButton")
+        view(page)
+    toolbar(page, "開檔")
+    page.mouse.move(700, 500)
+    for _ in range(20):
+        page.mouse.wheel(0, 900)
+    toolbar(page, "滑鼠滾輪捲到底再繼續捲")
+    page.mouse.move(100, 500)
+    for _ in range(10):
+        page.mouse.wheel(0, 900)
+    toolbar(page, "在縮圖窗格上捲到底")
+    page.locator("#thumbnailsView .thumbnailImageContainer").last.click()
+    toolbar(page, "點最後一張縮圖")
+    page.fill("#pageNumber", "6")
+    page.press("#pageNumber", "Enter")
+    toolbar(page, "頁碼跳頁")
+    page.locator("#viewerContainer").focus()
+    for key in ("End", "PageDown", "PageDown"):
+        page.keyboard.press(key)
+    toolbar(page, "End／PageDown")
+    page.click("#viewFindButton")
+    page.fill("#findInput", "needle")
+    page.press("#findInput", "Enter")
+    toolbar(page, "尋找列跳到結果")
+    page.click("#viewFindButton")
+    insert(page, 12)
+    toolbar(page, "插入 PDF 之後")
+    page.set_input_files("#pdfstampPhotoFile", str(TEMPLATE_PHOTO))
+    page.wait_for_selector("#scan-add:visible")
+    page.click("#scan-cancel")
+    toolbar(page, "加照片面板開關之後")
+    page.set_input_files("#pdfstampPhotoFile", str(TEMPLATE_PHOTO))
+    page.click("#scan-add")
+    page.wait_for_function("() => PDFViewerApplication.pagesCount === 13")
+    page.locator("#thumbnailsView .thumbnailImageContainer").last.click()
+    toolbar(page, "插入照片後點最後一張縮圖")
+    page.close()
 
 
 # ---------------------------------------------------------------------------
@@ -2337,6 +2738,13 @@ def add_typed(page, text):
     page.wait_for_timeout(1500)
 
 
+def delete_saved(page):
+    """簽章清單開著時按第一個刪除鈕；新版要先進「管理」（升級情境裝的舊版沒有這顆）。"""
+    if page.locator("#pdfstampSheetManage").count() and page.get_attribute("#pdfstampSheetManage", "aria-pressed") != "true":
+        page.click("#pdfstampSheetManage")
+    page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.click()
+
+
 def delete_first(page, accept):
     """按清單第一個刪除鈕；回傳出現過的確認框文字。"""
     signature_count(page)
@@ -2349,7 +2757,7 @@ def delete_first(page, accept):
         dialog.accept() if accept else dialog.dismiss()
 
     page.on("dialog", answer)
-    page.locator(".toolbarAddSignatureButtonContainer .deleteButton").first.click()
+    delete_saved(page)
     page.wait_for_timeout(1000)
     page.remove_listener("dialog", answer)
     return seen
@@ -2357,6 +2765,15 @@ def delete_first(page, accept):
 
 def old_packages():
     return [p for p in (HERE / "store-dist" / f"yinji-{v}.zip" for v in ("6.5.346.408", "6.5.349.600")) if p.is_file()]
+
+
+def old_copy(page):
+    """舊位置（localStorage）的簽章；整個鍵不在是 None。"""
+    return page.evaluate("JSON.parse(localStorage.getItem('pdfjs.signature'))")
+
+
+def new_entries(page):
+    return page.evaluate(f"chrome.storage.local.get('{STORE_KEY}').then(v => v.{STORE_KEY} ?? [])")
 
 
 def options_page(context):
@@ -2389,7 +2806,15 @@ def enlarge(url, extra):
     return head + "," + base64.b64encode(base64.b64decode(data) + bytes(extra)).decode()
 
 
-def persist_tests(pw, work):
+# signature-persist 全部情境分三份（Linux 平行時各開一個行程，耗時相近）；「signature-persist」＝三份依序全跑。
+PERSIST_SHARDS = (
+    ("t2", "t3", "t6", "t7"),
+    ("t1", "t2_residue", "t2_seed", "lost", "transfer", "embedded"),
+    ("old_copy_kept", "foreign_copy", "incognito_delete", "t4", "t5", "big_old", "long_description"),
+)
+
+
+def persist_tests(pw, work, shard=None):
     pdf = work / "簽章.pdf"
     make_pdf(pdf)
     marks = []
@@ -2453,19 +2878,133 @@ def persist_tests(pw, work):
         context = launch(pw, str(work / profile), str(fixed))
         page = open_pdf(context, pdf)
         delete_first(page, True)
+        left, copy = new_entries(page), old_copy(page)
+        check(f"{label}：刪一枚，舊副本同步清掉、沒刪的原樣保留",
+              len(left) == 1 and copy == dict(left) and all(old[k] == v for k, v in left), f"{len(left)}／{len(copy or {})}")
         delete_first(page, True)
         context.close()
         context = launch(pw, str(work / profile), str(fixed))
         page = open_pdf(context, pdf)
         count = signature_count(page)
-        check(f"{label}：刪光後不從舊值復活、舊值保留",
-              count == 0 and page.evaluate("!!localStorage.getItem('pdfjs.signature')"), str(count))
+        check(f"{label}：刪光後舊副本整個清掉、重開不復活",
+              count == 0 and old_copy(page) is None, f"{count} {len(old_copy(page) or {})}")
+        context.close()
+
+    def residue(package, keep):
+        """舊版存 2 枚 → 已送審的 6.5.350.23 刪章（舊副本會留著）→ 新版要清掉。"""
+        label = f"T2 {package.stem} → 6.5.350.23 刪到剩 {keep} 枚 → 新版"
+        fixed = work / f"ext-r{keep}-{package.stem}"
+        profile = str(work / f"p2r{keep}-{package.stem}")
+        unpack_old(package, fixed)
+        context = fresh(profile, str(fixed))
+        page = open_pdf(context, pdf)
+        add_saved(page, marks[0])
+        add_typed(page, "Residue Test")
+        old = old_copy(page)
+        context.close()
+        shutil.rmtree(fixed)
+        unpack_old(HERE / "store-dist" / "yinji-6.5.350.23.zip", fixed)
+        context = launch(pw, profile, str(fixed))
+        page = open_pdf(context, pdf)
+        for _ in range(2 - keep):
+            delete_first(page, True)
+        left = new_entries(page)
+        check(f"{label}：前提—6.5.350.23 刪章後舊副本仍是 2 枚",
+              len(left) == keep and old_copy(page) == old and len(old) == 2, f"{len(left)}／{len(old_copy(page) or {})}")
+        context.close()
+        replace_with_new(fixed)
+        context = launch(pw, profile, str(fixed))
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        copy = old_copy(page)
+        check(f"{label}：載入即清掉已刪的舊副本、沒刪的一枚不少",
+              count == keep and new_entries(page) == left and copy == (dict(left) or None),
+              f"{count} {len(copy or {})}")
+        # 新儲存整個不見（舊版會從舊值再搬一次）：已刪的不得回來。
+        page.evaluate("chrome.storage.local.clear()")
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        check(f"{label}：新儲存清空後再開，已刪的章不復活", count == keep and new_entries(page) == left, str(count))
+        page.evaluate(f"chrome.storage.local.remove('{STORE_KEY}')")
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        check(f"{label}：只有清單不見時再開，已刪的章不復活", count == keep and new_entries(page) == left, str(count))
         context.close()
 
     def t2():
         check("T2 兩個舊版上架包都在 store-dist/", len(old_packages()) == 2, str([p.name for p in old_packages()]))
         for package in old_packages():
             upgrade(package)
+
+    def t2_residue():
+        for package in old_packages():
+            residue(package, 1)
+        residue(old_packages()[-1], 0)
+
+    def old_copy_kept():
+        """寫不進新儲存、或清單不是使用者刪空的，舊副本一律不動。"""
+        context = fresh("p13")
+        page = open_pdf(context, pdf)
+        data = "data:image/png;base64," + base64.b64encode(marks[0].read_bytes()).decode()
+        # 兩枚內容相同、識別碼不同：刪其中一枚不得連另一枚一起清。
+        old = {key: {"description": "同一張圖", "imageData": data} for key in ("a", "b")}
+        page.evaluate("v => localStorage.setItem('pdfjs.signature', v)", json.dumps(old))
+        for label in ("遷移寫入失敗", "遷移後刪除寫入失敗"):
+            page = open_pdf(context, pdf)
+            if label == "遷移後刪除寫入失敗":
+                signature_count(page)
+            page.evaluate(REJECT_SET)
+            delete_first(page, True)
+            alerts = page.evaluate("window.__alerts")
+            count = signature_count(page)
+            check(f"{label}：刪除失敗有提示、舊副本原封不動",
+                  alerts == [message(page, "signatureNotDeleted")] and count == 2 and old_copy(page) == old
+                  and len(new_entries(page)) == (0 if label == "遷移寫入失敗" else 2),
+                  f"{alerts} {count} {len(old_copy(page) or {})} {len(new_entries(page))}")
+        page = open_pdf(context, pdf)
+        delete_first(page, True)
+        left = new_entries(page)
+        check("同內容不同識別碼：只清刪掉的那一枚", len(left) == 1 and old_copy(page) == dict(left),
+              f"{len(left)} {list(old_copy(page) or {})}")
+        survivor, copy = left[0], old_copy(page)
+        # 清單整個不見（不是使用者刪的）之後再新增、匯入：舊章從舊副本補回，舊副本不清。
+        path = work / "清單不見後匯入.json"
+        path.write_text(json.dumps({"format": "yinji-signatures", "version": 1, "signatures": [{
+            "description": "匯入", "imageData": "data:image/png;base64," + base64.b64encode(marks[2].read_bytes()).decode(),
+        }]}), encoding="utf-8")
+        for how in ("新增", "匯入"):
+            page = open_pdf(context, pdf)
+            page.evaluate(f"chrome.storage.local.remove('{STORE_KEY}')")
+            if how == "新增":
+                add_saved(open_pdf(context, pdf), marks[1])
+            else:
+                import_file(options_page(context), path)
+            page = open_pdf(context, pdf)
+            count, entries = signature_count(page), new_entries(page)
+            check(f"新儲存的清單整個不見後{how}：舊副本仍在、清單含舊章",
+                  old_copy(page) == copy and count == 2 and entries[:1] == [survivor],
+                  f"{count} {len(entries)} {list(old_copy(page) or {})}")
+        context.close()
+
+    def foreign_copy():
+        """這份 localStorage 不是搬移來源（嵌在網頁裡的檢視器分割儲存先搬走、這份從沒搬過；以直接寫入儲存模擬）。"""
+        context = fresh("p14")
+        page = open_pdf(context, pdf)
+        data = "data:image/png;base64," + base64.b64encode(marks[0].read_bytes()).decode()
+        entry = {"description": "章", "imageData": data}
+        page.evaluate(f"v => chrome.storage.local.set({{ {STORE_KEY}: [['x', v]], {STORE_KEY}Migrated: true }})", entry)
+        old = {"y": entry, "z": entry}
+        page.evaluate("v => localStorage.setItem('pdfjs.signature', v)", json.dumps(old))
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        check("從沒搬過的舊資料：載入不清", count == 1 and old_copy(page) == old, f"{count} {list(old_copy(page) or {})}")
+        add_saved(page, marks[1])
+        delete_first(page, True)
+        delete_first(page, True)
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        check("從沒搬過的舊資料：新增、刪除後也不清", count == 0 and old_copy(page) == old, f"{count} {list(old_copy(page) or {})}")
+        context.close()
 
     def t2_seed():
         context = fresh("p2seed")
@@ -2483,6 +3022,68 @@ def persist_tests(pw, work):
                   f"{count} {len(data)}")
             page.close()
         context.close()
+
+    def incognito_delete():
+        """無痕視窗刪章：它碰不到一般視窗的舊副本，下次一般視窗載入時清掉。playwright 看不到無痕頁面，走 CDP。"""
+        profile = str(work / "p15")
+        fresh("p15").close()
+        process, browser = launch_process(pw, profile)
+        context = browser.contexts[0]
+        page = context.new_page()
+        page.goto("chrome://extensions")
+        page.evaluate("id => chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, incognitoAccess: true})", ID)
+        page.wait_for_timeout(3000)
+        data = "data:image/png;base64," + base64.b64encode(marks[0].read_bytes()).decode()
+        old = {key: {"description": key, "imageData": data} for key in ("a", "b")}
+        page = open_pdf(context, pdf)
+        page.evaluate("v => localStorage.setItem('pdfjs.signature', v)", json.dumps(old))
+        page = open_pdf(context, pdf)
+        signature_count(page)
+        options = options_page(context)
+        options.evaluate("chrome.windows.create({incognito: true, url: 'options/options.html'})")
+        options.wait_for_timeout(3000)
+        session = browser.new_browser_cdp_session()
+        own = {t["targetId"] for t in session.send("Target.getTargets")["targetInfos"] if t["type"] == "page"
+               and t["url"].endswith("options/options.html")}
+        replies = []
+        session.on("Target.receivedMessageFromTarget", lambda event: replies.append(json.loads(event["message"])))
+
+        def run(target, expression):
+            attached = session.send("Target.attachToTarget", {"targetId": target, "flatten": False})["sessionId"]
+            replies.clear()
+            session.send("Target.sendMessageToTarget", {"sessionId": attached, "message": json.dumps({
+                "id": 1, "method": "Runtime.evaluate",
+                "params": {"expression": expression, "awaitPromise": True, "returnByValue": True}})})
+            for _ in range(100):
+                found = next((r for r in replies if r.get("id") == 1), None)
+                if found:
+                    break
+                options.wait_for_timeout(100)
+            session.send("Target.detachFromTarget", {"sessionId": attached})
+            return found["result"]["result"].get("value")
+
+        target = next((t for t in own if run(t, "chrome.extension.inIncognitoContext")), None)
+        check("無痕刪章：開得起無痕的擴充頁面", target is not None, str(len(own)))
+        for key, left in (("a", ["b"]), ("b", [])):
+            deleted = run(target, "(async () => { window.confirm = () => true;"
+                          " const { SignatureStorage } = await import('./signature_storage.js');"
+                          f" return [localStorage.getItem('pdfjs.signature'), await new SignatureStorage().delete('{key}')]; }})()")
+            page = open_pdf(context, pdf)
+            count = signature_count(page)
+            check(f"無痕刪掉 {key}：一般視窗下次載入清掉舊副本、不復活",
+                  deleted == [None, True] and count == len(left) and list(old_copy(page) or {}) == left,
+                  f"{deleted} {count} {list(old_copy(page) or {})}")
+        # 清單整個不見後，第一次寫入發生在看不到舊副本的無痕視窗：之後一般視窗不得把舊章當已刪清掉。
+        kept = {key: {"description": key, "imageData": data} for key in ("c", "d")}
+        page.evaluate("v => localStorage.setItem('pdfjs.signature', v)", json.dumps(kept))
+        page.evaluate(f"chrome.storage.local.remove('{STORE_KEY}')")
+        added = run(target, "(async () => { const { SignatureStorage } = await import('./signature_storage.js');"
+                    f" return !!(await new SignatureStorage().create({json.dumps(kept['c'])})); }})()")
+        page = open_pdf(context, pdf)
+        count = signature_count(page)
+        check("清單不見後先在無痕新增：一般視窗的舊章仍在、舊副本不清",
+              added is True and count == 3 and old_copy(page) == kept, f"{added} {count} {list(old_copy(page) or {})}")
+        process.stop()
 
     def t3():
         profile = str(work / "p3")
@@ -2671,8 +3272,15 @@ def persist_tests(pw, work):
         signature_count(open_pdf(context, pdf))
         options = options_page(context)
         original = stored(options)
-        with options.expect_download() as download:
-            options.click("#yinji-sig-export")
+        errors = []
+        options.on("console", lambda m: errors.append(m.text[:200]))
+        options.on("pageerror", lambda m: errors.append(str(m)[:200]))
+        try:
+            with options.expect_download() as download:
+                options.click("#yinji-sig-export")
+        except PlaywrightError:  # 偶發逾時過兩次：留下頁面狀態才查得出原因
+            print("匯出沒有下載", options.inner_text("#yinji-sig-status"), len(stored(options)), errors)
+            raise
         exported = work / "大章簽章檔.json"
         download.value.save_as(str(exported))
         context.close()
@@ -2739,6 +3347,7 @@ def persist_tests(pw, work):
         top.evaluate("v => localStorage.setItem('pdfjs.signature', v)", json.dumps(old))
         top.close()
         page, frame = open_frame(context)
+        check("嵌在網頁裡的檢視器沒有「插入頁面」", frame.is_hidden("#pdfstampPhoto"))
         count = signature_count(frame)
         entries = frame.evaluate(f"chrome.storage.local.get('{STORE_KEY}').then(v => v.{STORE_KEY} ?? [])")
         check("嵌在網頁裡的檢視器先開：舊章照樣遷移、內容一致",
@@ -2748,22 +3357,1255 @@ def persist_tests(pw, work):
         count = signature_count(top)
         check("之後最上層頁面看到同一份、不重複", count == 1 and len(stored(top)) == 1, str(count))
         top.close()
+        page, frame = open_frame(context)
+        signature_count(frame)
+        if not frame.is_visible("#editorSignatureParamsToolbar"):
+            frame.click("#editorSignatureButton")
+        page.on("dialog", lambda dialog: dialog.accept())
+        delete_saved(frame)
+        page.wait_for_timeout(1000)
+        left, copy = new_entries(frame), old_copy(frame)
+        check("嵌在網頁裡的檢視器刪章：舊副本一併清掉", left == [] and copy is None, f"{len(left)} {len(copy or {})}")
+        page.close()
         server.shutdown()
         context.close()
 
-    for test in (t1, t2, t2_seed, t3, t4, t5, t6, t7, lost, transfer, big_old, long_description, embedded):
+    tests = (t1, t2, t2_residue, t2_seed, old_copy_kept, foreign_copy, incognito_delete, t3, t4, t5, t6, t7, lost, transfer, big_old, long_description, embedded)
+    # 新增情境忘了分份的話，平行模式會默默少跑：直接報錯。
+    assert sorted(t.__name__ for t in tests) == sorted(name for part in PERSIST_SHARDS for name in part)
+    for test in tests:
+        if shard is not None and test.__name__ not in PERSIST_SHARDS[shard]:
+            continue
         try:
-            test()
+            timed(f"  signature-persist {test.__name__}", test)
         except Exception as reason:
             check(f"signature-persist {test.__name__} 執行中斷", False, str(reason).splitlines()[0][:300])
             for process in PROCESSES:
                 process.stop()
 
 
+# 假照片：深色桌面上斜放的一張「紙」（自製內容），帶漸層陰影、紅色假章、藍色假簽名、灰色塊。
+PHOTO_SIZE = (1500, 2000)
+# 四角＝以針孔相機（主點在照片中心）投影一張傾斜的 A4，順序左上、右上、右下、左下。
+PHOTO_CORNERS = [(117, 174), (1301, 204), (1180, 1562), (271, 1693)]
+
+
+def solve_linear(rows):
+    size = len(rows)
+    for c in range(size):
+        pivot = max(range(c, size), key=lambda r: abs(rows[r][c]))
+        rows[c], rows[pivot] = rows[pivot], rows[c]
+        for r in range(size):
+            if r != c:
+                factor = rows[r][c] / rows[c][c]
+                rows[r] = [a - factor * b for a, b in zip(rows[r], rows[c])]
+    return [rows[i][size] / rows[i][i] for i in range(size)]
+
+
+def make_photo(path):
+    paper = Image.new("RGB", (1000, 1414), (232, 229, 224))
+    draw = ImageDraw.Draw(paper)
+    draw.text((80, 70), "SAMPLE DOCUMENT - NOT REAL", fill=(20, 20, 20), font_size=44)
+    for i in range(14):
+        draw.text((80, 190 + i * 46), f"line {i + 1:02d}  fake item 0123456789  qty 1", fill=(30, 30, 30), font_size=28)
+    draw.text((80, 850), "faint pencil note (fake)", fill=(165, 165, 165), font_size=30)
+    draw.rectangle((80, 920, 920, 1010), fill=(170, 170, 170))
+    draw.text((100, 945), "grey shaded row", fill=(20, 20, 20), font_size=30)
+    draw.ellipse((640, 1080, 900, 1340), outline=(200, 30, 30), width=18)
+    draw.text((690, 1185), "FAKE SEAL", fill=(200, 30, 30), font_size=32)
+    draw.line([(100, 1250), (170, 1180), (220, 1270), (300, 1170), (380, 1260), (480, 1200)], fill=(30, 60, 170), width=7)
+    width, height = paper.size
+    source = [(0, 0), (width, 0), (width, height), (0, height)]
+    rows = []  # 照片座標 -> 紙座標
+    for (x, y), (u, v) in zip(PHOTO_CORNERS, source):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+    coefficients = solve_linear(rows)
+    warped = paper.transform(PHOTO_SIZE, Image.PERSPECTIVE, coefficients, Image.BICUBIC)
+    mask = Image.new("L", paper.size, 255).transform(PHOTO_SIZE, Image.PERSPECTIVE, coefficients, Image.BICUBIC)
+    photo = Image.new("RGB", PHOTO_SIZE, (70, 55, 45))
+    photo.paste(warped, mask=mask)
+    shade = Image.linear_gradient("L").resize(PHOTO_SIZE).point(lambda v: 255 - max(0, v - 90) * 110 // 165)
+    photo = Image.composite(photo, Image.new("RGB", PHOTO_SIZE, (0, 0, 0)), shade)
+    photo.save(path, quality=92)
+
+
+def scan_pdf_info(path_or_data, index=0):
+    """回傳 (頁數, 該頁寬高 pt, 嵌入影像像素寬高, 繪製後的 RGB 影像)。"""
+    source = {"stream": path_or_data, "filetype": "pdf"} if isinstance(path_or_data, bytes) else {"filename": path_or_data}
+    with pymupdf.open(**source) as document:
+        page = document[index]
+        embedded = page.get_images()[0]
+        pixmap = page.get_pixmap(dpi=96, alpha=False)
+        rendered = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+        return len(document), (round(page.rect.width, 2), round(page.rect.height, 2)), (embedded[2], embedded[3]), rendered
+
+
+def count_pixels(image, wanted):
+    return sum(n for n, rgb in image.getcolors(image.width * image.height) if wanted(*rgb))
+
+
+def scan_drag_corners(page):
+    """用滑鼠把四個角拖到紙角。"""
+    for index, (x, y) in enumerate(PHOTO_CORNERS):
+        page.locator(".scan-handle").nth(index).scroll_into_view_if_needed()
+        frame = page.locator("#scan-frame").bounding_box()
+        handle = page.locator(".scan-handle").nth(index).bounding_box()
+        page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(frame["x"] + x / PHOTO_SIZE[0] * frame["width"], frame["y"] + y / PHOTO_SIZE[1] * frame["height"], steps=8)
+        page.mouse.up()
+
+
+TEMPLATE_PHOTO = HERE / "fixtures/scan-quote-masked.jpg"
+# 範本紙張的實際四角（照片像素，照片 960x1706），順序左上、右上、右下、左下。
+TEMPLATE_CORNERS = [(118, 336), (841, 288), (980, 1428), (37, 1431)]
+TEMPLATE_SIZE = (960, 1706)
+if not TEMPLATE_PHOTO.is_file():  # 範本照片不在專案裡時：在暫存資料夾合成一張同名的虛構照片
+    _template_dir = tempfile.TemporaryDirectory()
+    TEMPLATE_PHOTO = Path(_template_dir.name) / TEMPLATE_PHOTO.name
+    make_photo(TEMPLATE_PHOTO)
+    TEMPLATE_CORNERS, TEMPLATE_SIZE = PHOTO_CORNERS, PHOTO_SIZE
+HANDLE_POSITIONS = """() => [...document.querySelectorAll('#pdfstampPhotoDialog .scan-handle')]
+  .map(h => [parseFloat(h.style.left), parseFloat(h.style.top)])"""
+FULL_FRAME = [[0, 0], [100, 0], [100, 100], [0, 100]]  # 角點＝整張照片（百分比）
+PANEL_OPEN = "#pdfstampPhotoDialog[open]"
+PANEL_BUTTONS = """() => [...document.querySelectorAll('#pdfstampPhotoDialog button:not(.scan-handle), #pdfstampPhotoDialog select, #pdfstampPhotoDialog input')]
+  .filter(e => e.getClientRects().length).map(e => e.textContent)"""
+
+
+def open_from_icon(context):
+    """點工具列圖示開出來的分頁（headless 點不到圖示，改在背景程式觸發同一個事件）。
+    Mac 的 EGO 上 dispatch 不會開分頁：回傳 None；其他平台照樣失敗。"""
+    try:
+        with context.expect_page(timeout=10000 if MAC else LOAD_WAIT_MS) as opened:
+            extension_worker(context).evaluate("chrome.action.onClicked.dispatch({})")
+    except PlaywrightTimeoutError:
+        if not MAC:
+            raise
+        return None
+    return opened.value
+
+
+def blank_viewer(context):
+    """空白檢視器：走工具列圖示事件；該事件開不了分頁時（Mac 的 EGO）直接開同一個網址。"""
+    page = open_from_icon(context)
+    if page is None:
+        page = context.new_page()
+        page.goto(f"chrome-extension://{ID}/content/web/viewer.html")
+    page.wait_for_selector("#pdfstampBlank", timeout=LOAD_WAIT_MS)
+    return page
+
+
+@contextlib.contextmanager
+def viewer_theme(context, theme):
+    """檢視器主題偏好（1＝淺色、2＝深色，預設跟隨系統）：只在區塊內改，之後開的檢視器才生效。"""
+    worker = extension_worker(context)
+    worker.evaluate("theme => chrome.storage.sync.set({ viewerCssTheme: theme })", theme)
+    try:
+        yield
+    finally:
+        extension_worker(context).evaluate("chrome.storage.sync.remove('viewerCssTheme')")
+
+
+def choose_photo(page, path):
+    page.set_input_files("#pdfstampPhotoFile", str(path))
+    page.wait_for_selector(PANEL_OPEN, timeout=LOAD_WAIT_MS)
+
+
+def drag_handle(page, index, x, y):
+    """把第 index 個角點拖到畫面座標 (x, y)；回傳原本的中心。"""
+    box = page.locator(".scan-handle").nth(index).bounding_box()
+    center = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.move(*center)
+    page.mouse.down()
+    page.mouse.move(x, y, steps=4)
+    page.mouse.up()
+    return center
+
+
+def add_photo(page, pages):
+    """按「加入」，等文件變成 pages 頁；回傳耗時秒數。"""
+    started = time.monotonic()
+    page.click("#scan-add")
+    page.wait_for_function(
+        "n => PDFViewerApplication.pdfDocument?.numPages === n && !document.querySelector('#pdfstampPhotoDialog').open",
+        arg=pages, timeout=60000)
+    seconds = time.monotonic() - started
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    page.wait_for_timeout(800)
+    return seconds
+
+
+def document_bytes(page):
+    return base64.b64decode(page.evaluate(
+        """PDFViewerApplication.pdfDocument.getData().then(data => {
+          let text = "";
+          for (const byte of data) text += String.fromCharCode(byte);
+          return btoa(text);
+        })"""))
+
+
+def page_marks(data):
+    """每頁的 (圖片數, 註解類型清單)、表單欄位值、中文註記內容。"""
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        pages = [(len(page.get_images()), sorted(a.type[1] for a in page.annots())) for page in document]
+        fields = [w.field_value for page in document for w in page.widgets()]
+        notes = [a.info["content"] for page in document for a in page.annots() if a.type[1] == "FreeText"]
+    return pages, fields, notes
+
+
+def scan_tests(pw, work):
+    """加照片（檢視器）與空白檢視器。"""
+    SHOTS.mkdir(exist_ok=True)
+    folder = work / "加照片"
+    folder.mkdir()
+    photo = folder / "假照片.jpg"
+    make_photo(photo)
+    original = photo.read_bytes()
+    broken = folder / "壞檔.heic"
+    broken.write_bytes(b"\0\0\0\x18ftypheic" + b"x" * 200)
+    seal = work / "掃描假章.png"
+    make_seal(seal)
+    context = launch(pw, str(work / "profile-scan"))
+    allow_file_access(context)
+
+    options = settings_page(context)
+    with context.expect_page() as opened:
+        options.click('a[href="../content/web/viewer.html"]')
+    page = opened.value
+    page.wait_for_selector("#pdfstampBlank", timeout=LOAD_WAIT_MS)
+    options.close()
+    check("加照片：設定頁連到空白檢視器", page.url == f"chrome-extension://{ID}/content/web/viewer.html", page.url)
+    page.close()
+    blank_tests(context, work, photo, broken)
+    template_tests(context, work, seal)
+    whole_tests(context, work)
+    adjust_tests(context, folder, photo)
+    check("加照片：原圖沒有被改", photo.read_bytes() == original)
+    merge_tests(context, work, seal)
+    refuse_tests(context, work)
+    open_pdf_tests(context, work, seal)
+    insert_pdf_tests(context, work)
+    insert_hostile_tests(context, work, seal)
+    photo_limit_tests(context, work)
+    extension_errors(context, "加照片")
+    context.close()
+
+
+def blank_tests(context, work, photo, broken):
+    page = blank_viewer(context)
+    requests = []
+    page.on("request", lambda r: requests.append(r.url))
+    url = f"chrome-extension://{ID}/content/web/viewer.html"
+    page.reload()
+    page.wait_for_selector("#pdfstampBlank", timeout=LOAD_WAIT_MS)
+    check("空白檢視器：工具列圖示開出、重新整理後網址不變", page.url == url and page.title() == "開啟照片或 PDF",
+          f"{page.url} {page.title()}")
+    locked = ["#printButton", "#downloadButton", "#pdfstampEncrypt"]
+    check("空白檢視器：列印、儲存、加密停用，「開啟」可按且有文字",
+          all(page.is_disabled(i) for i in locked) and page.is_enabled("#pdfstampPhoto")
+          and page.inner_text("#pdfstampPhoto").strip() == "開啟", page.inner_text("#pdfstampPhoto"))
+    page.screenshot(path=SHOTS / "toolbar-開啟.png")
+    page.screenshot(path=SHOTS / "scan-1-空白.png")
+    shown = []
+    for event in ("dragover", "dragleave"):
+        page.evaluate("""type => {
+          const data = new DataTransfer();
+          data.items.add(new File(["x"], "a.pdf", { type: "application/pdf" }));
+          window.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+        }""", event)
+        shown.append((page.locator("#pdfstampBlank.yj-drag").count(), page.inner_text("#pdfstampBlank h1")))
+        if event == "dragover":
+            page.screenshot(path=SHOTS / "scan-1-空白-拖入.png")
+    check("空白畫面：拖入檔案時高亮，拖出還原", shown == [(1, "放開即可開啟"), (0, "開啟 PDF 或照片")], str(shown))
+    page.evaluate(FAKE_PICKER)
+    asked = []
+    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    page.keyboard.press(f"{MOD}+s")
+    page.keyboard.press(f"{MOD}+p")
+    page.wait_for_timeout(1500)
+    check("空白檢視器：⌘S／⌘P 沒有動作", downloads(page) == 0 and asked == []
+          and page.evaluate("window.__calls.length") == 0 and page.locator("dialog[open]").count() == 0, str(asked))
+    page.set_input_files("#pdfstampPhotoFile", str(broken))
+    page.wait_for_function("() => window.__alerts.length")
+    check("加照片：解不開的檔案顯示白話錯誤", "無法開啟這張圖片" in page.evaluate("window.__alerts[0]")
+          and page.locator(PANEL_OPEN).count() == 0)
+    check("空白畫面：只有一顆「開啟照片或 PDF」", page.locator("#pdfstampBlank button").count() == 1
+          and page.inner_text("#pdfstampBlankOpen") == "開啟照片或 PDF", page.inner_text("#pdfstampBlank"))
+    with viewer_theme(context, 1):
+        light = blank_viewer(context)
+        light.screenshot(path=SHOTS / "scan-1-空白-淺色.png")
+        light.close()
+    with page.expect_file_chooser() as chooser:
+        page.click("#pdfstampBlankOpen")
+    chooser.value.set_files(str(photo))
+    page.wait_for_selector(PANEL_OPEN)
+    check("空白畫面的按鈕選照片：開出面板", page.locator(PANEL_OPEN).count() == 1)
+    page.click("#scan-cancel")
+    check("面板「取消」：關閉、仍是空白", page.locator(PANEL_OPEN).count() == 0 and page.is_visible("#pdfstampBlank"))
+    check("空白檢視器：沒有任何網路請求", not [u for u in requests if not u.startswith(("chrome-extension:", "blob:", "data:"))], str(requests))
+    page.close()
+
+
+def template_tests(context, work, seal):
+    """標準測試範本（去識別化的手機拍攝報價單）加到空白檢視器。"""
+    folder = work / "範本"
+    folder.mkdir()
+    before = TEMPLATE_PHOTO.read_bytes()
+    with Image.open(io.BytesIO(before)) as image:
+        ratio = image.width / image.height
+        if image.getexif().get(274) in (5, 6, 7, 8):
+            ratio = 1 / ratio
+    page = blank_viewer(context)
+    started = time.monotonic()
+    choose_photo(page, TEMPLATE_PHOTO)
+    opening = time.monotonic() - started
+    found = page.evaluate(HANDLE_POSITIONS)
+    errors = [max(abs(x / 100 - u / TEMPLATE_SIZE[0]), abs(y / 100 - v / TEMPLATE_SIZE[1]))
+              for (x, y), (u, v) in zip(found, TEMPLATE_CORNERS)]
+    check("自動抓邊：範本四角抓到（各角誤差 2% 內）", len(errors) == 4 and max(errors) < 0.02,
+          f"誤差 {[f'{v:.3f}' for v in errors]}（選照片到面板出現 {opening:.2f} 秒）")
+    shown = page.evaluate(PANEL_BUTTONS)
+    check("有抓到：左右兩欄、外框、五顆按鈕（含分段控制），不顯示拖角提示", shown == ["取消", "旋轉", "去陰影", "原色", "建立 PDF"]
+          and page.is_visible("#scan-outline polygon") and page.is_visible("#scan-source") and page.is_visible("#scan-result")
+          and page.is_hidden("#scan-hint") and page.get_attribute("#scan-shadow", "aria-pressed") == "true", str(shown))
+    handles = page.locator(".scan-handle")
+    check("開面板就有四個可拖角點（不進 Tab 順序、可按範圍 ≥ 32px）", page.locator(".scan-handle:visible").count() == 4
+          and all(handles.nth(i).get_attribute("tabindex") == "-1" and handles.nth(i).bounding_box()["width"] >= 32
+                  for i in range(4)))
+    check("空白檢視器（沒開文件）：按鈕顯示「建立 PDF」", page.text_content("#scan-add") == "建立 PDF", page.text_content("#scan-add"))
+    page.screenshot(path=SHOTS / "scan-2-面板.png")
+    with viewer_theme(context, 1):
+        light = blank_viewer(context)
+        choose_photo(light, TEMPLATE_PHOTO)
+        light.screenshot(path=SHOTS / "scan-2-面板-淺色.png")
+        light.close()
+    page.set_viewport_size({"width": 600, "height": 900})
+    page.screenshot(path=SHOTS / "scan-2-面板-600.png")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    center_check(page, "有抓到")
+    seconds = add_photo(page, 1)
+    page.screenshot(path=SHOTS / "ui-閱讀-掃描.png")
+    data = document_bytes(page)
+    _, size, pixels, rendered = scan_pdf_info(data)
+    rendered.save(SHOTS / "scan-4-範本結果.png")
+    check("範本加到空白：單頁 A4、只留紙張（A4 比例）", size == (595.28, 841.89)
+          and abs(pixels[1] / pixels[0] - 1.414) < 0.02, f"{size} {pixels}（{seconds:.1f} 秒）")
+    page.wait_for_function("() => document.title.startsWith('*')", timeout=15000)
+    check("新 PDF：檔名、未存提醒、空白畫面消失、按鈕啟用", page.title() == "* scan-quote-masked-掃描.pdf" and page.evaluate(HAS_PROMPT)
+          and page.locator("#pdfstampBlank").count() == 0 and page.is_enabled("#downloadButton") and page.is_enabled("#pdfstampEncrypt"),
+          page.title())
+    add_signature(page, seal)
+    page.evaluate(FAKE_PICKER)
+    page.keyboard.press(f"{MOD}+s")
+    page.wait_for_function("() => window.__downloads.length", timeout=15000)
+    check("新 PDF：儲存走下載", page.evaluate("window.__downloads") == ["scan-quote-masked-掃描.pdf"])
+    bind_disk(page, folder)
+    page.evaluate(FAKE_PICKER)
+    expire_activation(page)
+    call, locked = encrypt_click(page)
+    ok, detail = inspect_encrypted(folder / call["name"]) if locked else (False, "沒寫出")
+    check("新 PDF：蓋章後 AES-256 加密另存", ok, detail)
+    check("範本原檔沒有被改", TEMPLATE_PHOTO.read_bytes() == before)
+    page.close()
+
+
+# 版面量測（視窗座標）：兩邊畫面、欄位、按鈕列、面板；沒顯示的是 null。
+PANEL_LAYOUT = """() => Object.fromEntries(Object.entries({
+  source: '#scan-source', frame: '#scan-frame', result: '#scan-result', actions: '.scan-actions',
+  dialog: '#pdfstampPhotoDialog', left: '#scan-original .scan-stage', right: '.scan-output .scan-stage'}).map(([name, selector]) => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return [name, r.width ? [r.x, r.y, r.right, r.bottom].map(v => Math.round(v * 10) / 10) : null];
+  }))"""
+
+
+def inside(box, outer):
+    return box[0] >= outer[0] - 1 and box[1] >= outer[1] - 1 and box[2] <= outer[2] + 1 and box[3] <= outer[3] + 1
+
+
+def center_check(page, label):
+    """左欄照片與右欄結果的垂直中心差 <= 15px（兩欄垂直置中）。"""
+    gap = page.evaluate("""(() => {
+      const mid = s => { const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+      return Math.abs(mid('#scan-source') - mid('#scan-result'));
+    })()""")
+    check(f"版面（{label}）：左欄照片與右欄結果垂直置中（差 ≤ 15px）", gap <= 15, f"差 {gap:.1f}px")
+
+
+def rotate_layout(page, label, shot=None):
+    """旋轉一圈：欄位、按鈕列、面板都不動，兩欄等寬、兩邊畫面各留在自己的欄位裡。"""
+    layouts = []
+    for turn in range(5):
+        layouts.append(page.evaluate(PANEL_LAYOUT))
+        if turn == 1 and shot:
+            page.screenshot(path=SHOTS / shot)
+        if turn < 4:
+            page.click("#scan-rotate")
+    first = layouts[0]
+    fixed = all(l[name] == first[name] for l in layouts for name in ("left", "right", "actions", "dialog"))
+    contained = all(inside(l["result"], l["right"]) and inside(l["source"], l["left"])
+                    and all(abs(a - b) <= 1 for a, b in zip(l["source"], l["frame"])) for l in layouts)
+    placed = all(l["left"][2] <= l["right"][0] and l["left"][1] < l["right"][3]
+                 and abs((l["left"][2] - l["left"][0]) - (l["right"][2] - l["right"][0])) <= 1 for l in layouts)
+    check(f"版面（{label}）：旋轉 0/90/180/270 度欄位與按鈕列不動、兩欄等寬、畫面在欄位內",
+          fixed and contained and placed, str(layouts))
+
+
+def whole_tests(context, work):
+    """旋轉與窄視窗版面；抓不到（只有桌面）時角點在照片四角，輕碰或拖回四角都是整張、不湊 A4。"""
+    page = blank_viewer(context)
+    choose_photo(page, TEMPLATE_PHOTO)
+    rotate_layout(page, "有抓到", shot="scan-9-旋轉90度.png")
+    for width in (600, 375):
+        page.set_viewport_size({"width": width, "height": 900})
+        rotate_layout(page, f"窄視窗 {width}px", shot=f"scan-12-窄視窗{width}.png")
+        # [面板內部超寬、面板超出視窗、面板讓整頁多出的寬度]；檢視器工具列本身在窄視窗的寬度不算面板的。
+        overflow = page.evaluate("""(() => {
+          const dialog = document.querySelector('#pdfstampPhotoDialog'), root = document.documentElement;
+          const box = dialog.getBoundingClientRect(), open = root.scrollWidth;
+          const inner = dialog.scrollWidth - dialog.clientWidth;
+          dialog.style.display = 'none';
+          const closed = root.scrollWidth;
+          dialog.style.display = '';
+          return [inner, Math.max(-box.left, box.right - root.clientWidth), open - closed];
+        })()""")
+        check(f"版面（窄視窗 {width}px）：面板沒有水平捲軸", max(overflow) <= 0, str(overflow))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.close()
+
+    desk = work / "空桌.jpg"
+    size = (900, 1200)  # 比例 0.75，與 A4 差 6%：被湊成 A4 就看得出來
+    Image.blend(Image.new("RGB", size, (150, 115, 80)), Image.effect_noise(size, 30).convert("RGB"), 0.1).save(desk, quality=92)
+
+    def open_desk():
+        page = blank_viewer(context)
+        choose_photo(page, desk)
+        return page
+
+    def output(page):
+        add_photo(page, 1)
+        pixels = scan_pdf_info(document_bytes(page))[2]
+        page.close()
+        return pixels
+
+    page = open_desk()
+    check("抓不到：角點在照片四角、顯示「拖四個角對齊紙張」", page.locator(".scan-handle:visible").count() == 4
+          and page.evaluate(HANDLE_POSITIONS) == FULL_FRAME and page.is_visible("#scan-hint"))
+    center_check(page, "抓不到")
+    rotate_layout(page, "抓不到")
+    page.screenshot(path=SHOTS / "scan-8-抓不到.png")
+    check("抓不到：輸出維持原照片比例，不湊 A4", output(page) == size)
+
+    # 手動拖到中間 50% 的矩形（450x600）：手把停在放的位置，輸出四邊各內收 1%（長邊 588，不收是 600）。
+    placed = [[25, 25], [75, 25], [75, 75], [25, 75]]
+    for turns in (0, 1):
+        page = open_desk()
+        frame = page.locator("#scan-frame").bounding_box()
+        for i, (x, y) in enumerate(placed):
+            drag_handle(page, i, frame["x"] + frame["width"] * x / 100, frame["y"] + frame["height"] * y / 100)
+        kept = page.evaluate(HANDLE_POSITIONS)
+        for _ in range(turns):
+            page.click("#scan-rotate")
+        pixels = output(page)
+        check(f"手動拖角（旋轉 {turns * 90} 度）：手把停在原位、輸出內收 1%",
+              all(abs(a - b) < 0.5 for p, q in zip(kept, placed) for a, b in zip(p, q))
+              and abs(max(pixels) - 588) <= 5, f"{kept} {pixels}")
+
+    page = open_desk()
+    box = page.locator(".scan-handle").first.bounding_box()
+    drag_handle(page, 0, box["x"] + 18, box["y"] + 18)
+    nudged = page.evaluate(HANDLE_POSITIONS)
+    pixels = output(page)
+    check("抓不到：輕碰角點，輸出比例不變", nudged != FULL_FRAME and pixels == size, f"{nudged[0]} {pixels}")
+
+    page = open_desk()
+    frame = page.locator("#scan-frame").bounding_box()
+    starts = [drag_handle(page, i, frame["x"] + frame["width"] / 2 + (i in (1, 2)) * 60,
+                          frame["y"] + frame["height"] / 2 + (i > 1) * 60) for i in range(4)]
+    away = page.evaluate(HANDLE_POSITIONS)
+    for i, start in enumerate(starts):
+        box = page.locator(".scan-handle").nth(i).bounding_box()
+        drag_handle(page, i, *start)
+    pixels = output(page)
+    check("拖離再拖回四角：等於整張", away != FULL_FRAME and pixels == size, f"{away} {pixels}")
+
+
+def adjust_tests(context, folder, photo):
+    """拖角、去陰影、旋轉：結果與原本的掃描流程一致。"""
+    def make(shadow, turns=0):
+        page = blank_viewer(context)
+        choose_photo(page, photo)
+        scan_drag_corners(page)
+        if not shadow:
+            page.click("#scan-color")
+            check("分段控制：選「原色」後「去陰影」不再選取",
+                  [page.get_attribute(i, "aria-pressed") for i in ("#scan-shadow", "#scan-color")] == ["false", "true"])
+            page.click("#scan-color")
+            check("分段控制：再按一次已選的不會反向切換", page.get_attribute("#scan-color", "aria-pressed") == "true")
+        for _ in range(turns):
+            page.click("#scan-rotate")
+        add_photo(page, 1)
+        data = document_bytes(page)
+        page.close()
+        return scan_pdf_info(data)
+
+    pages, size, pixels, plain = make(False)
+    plain.save(SHOTS / "scan-5-不去陰影.png")
+    check("拉正：單頁 A4 直式", pages == 1 and size == (595.28, 841.89), f"{pages} 頁 {size}")
+    check("拉正：解析度不放大（長邊約等於照片裡的紙長邊）", 1450 < pixels[1] < 1620 and abs(pixels[1] / pixels[0] - 1.414) < 0.02, str(pixels))
+    corners = [plain.getpixel((x, y)) for x in (6, plain.width - 7) for y in (6, plain.height - 7)]
+    check("拉正：四角拉正後是紙、沒有桌面色", all(min(c) > 110 and max(c) - min(c) < 25 for c in corners), str(corners))
+    red = lambda r, g, b: r > 90 and g < 0.45 * r and b < 0.45 * r
+    blue = lambda r, g, b: b > 90 and r < 0.6 * b and g < 0.7 * b
+    check("拉正：紅章與藍簽名保留顏色", count_pixels(plain, red) > 800 and count_pixels(plain, blue) > 200,
+          f"red={count_pixels(plain, red)} blue={count_pixels(plain, blue)}")
+    _, _, _, flat = make(True)
+    flat.save(SHOTS / "scan-6-去陰影.png")
+    corners = [flat.getpixel((x, y)) for x in (6, flat.width - 7) for y in (6, flat.height - 7)]
+    white = lambda r, g, b: min(r, g, b) > 244
+    check("去陰影後紙面變白", all(min(c) > 244 for c in corners) and count_pixels(flat, white) > 0.7 * flat.width * flat.height,
+          f"{corners} white={count_pixels(flat, white) / (flat.width * flat.height):.2f}")
+    grey = flat.getpixel((int(flat.width * 0.75), int(flat.height * 965 / 1414)))
+    check("去陰影：灰色塊沒有被漂白", 140 < min(grey) and max(grey) < 215, str(grey))
+    check("去陰影後紅章與藍簽名仍在", count_pixels(flat, red) > 800 and count_pixels(flat, blue) > 200,
+          f"red={count_pixels(flat, red)} blue={count_pixels(flat, blue)}")
+    landscape = make(False, turns=1)
+    check("旋轉 90 度：A4 橫式", landscape[1] == (841.89, 595.28), str(landscape[1]))
+    check("轉滿一圈回到直式", make(False, turns=4)[1] == (595.28, 841.89))
+
+
+def make_form_pdf(path):
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((72, 100), "表單與章：合併測試", fontname="china-t", fontsize=20)
+    widget = pymupdf.Widget()
+    widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    widget.field_name = "f1"
+    widget.field_value = ""
+    widget.rect = pymupdf.Rect(72, 130, 300, 160)
+    page.add_widget(widget)
+    document.save(path)
+
+
+def merge_tests(context, work, seal):
+    """加到已有文件：章、中文註記、表單值仍在；插在目前頁之後；存回原檔。"""
+    folder = work / "合併"
+    folder.mkdir()
+    pdf = folder / "訂單.pdf"
+    make_form_pdf(pdf)
+    before = pdf.read_bytes()
+    page = open_pdf(context, pdf)
+    page.wait_for_selector("#viewer .annotationLayer input")
+    page.fill("#viewer .annotationLayer input", "王小明 123")
+    add_signature(page, seal)
+    move_and_resize(page)
+    page.click("#editorFreeTextButton")
+    page.wait_for_timeout(500)
+    target = page.locator("#viewer .page").first.bounding_box()
+    page.mouse.click(target["x"] + 150, target["y"] + 500)
+    page.wait_for_selector(".freeTextEditor .internal:focus")
+    page.keyboard.type("中文註記")
+    page.keyboard.press("Escape")
+    page.click("#editorFreeTextButton")
+    page.wait_for_timeout(500)
+    choose_photo(page, TEMPLATE_PHOTO)
+    # 面板開著時按鍵不可作用到文件。
+    page.evaluate("window.__calls = []")
+    page.keyboard.press(f"{MOD}+s")
+    page.keyboard.press("Delete")
+    page.wait_for_timeout(1000)
+    check("面板開著：⌘S 不存檔、Delete 不刪章", page.evaluate("window.__calls.length") == 0 and downloads(page) == 0
+          and page.locator(".stampEditor").count() == 1)
+    saved_first = base64.b64decode(page.evaluate(
+        "PDFViewerApplication.pdfDocument.saveDocument().then(d => btoa(Array.from(d, b => String.fromCharCode(b)).join('')))"))
+    first = add_photo(page, 2)
+    data = document_bytes(page)
+
+    def rects(content):
+        with pymupdf.open(stream=content, filetype="pdf") as document:
+            return sorted((a.type[1], [round(v, 1) for v in a.rect]) for a in document[0].annots())
+
+    check("合併後：章與中文註記的位置、大小不變", rects(data) == rects(saved_first), f"{rects(saved_first)} → {rects(data)}")
+    pages, fields, notes = page_marks(data)
+    check("加到已有 PDF：兩頁、照片插在後面", len(pages) == 2 and pages[1][0] == 1, f"{pages}（{first:.1f} 秒）")
+    check("合併後：章與中文註記仍在第一頁", pages[0][1].count("Stamp") == 1 and notes == ["中文註記"], f"{pages[0][1]} {notes}")
+    check("合併後：表單值仍在", fields == ["王小明 123"]
+          and page.locator("#viewer .annotationLayer input").first.input_value() == "王小明 123", str(fields))
+    page.wait_for_function("() => PDFViewerApplication.page === 2", timeout=15000)
+    check("合併後：停在新加的頁、標題「*」與離開提示", page.title().startswith("*") and page.evaluate(HAS_PROMPT), page.title())
+    check("合併後：記住磁碟上原檔內容、原檔沒被動", base64.b64decode(page.evaluate(
+        "btoa(Array.from(PDFViewerApplication.pdfDocument._pdfStampDisk, b => String.fromCharCode(b)).join(''))")) == before
+        and pdf.read_bytes() == before)
+    page.screenshot(path=SHOTS / "scan-7-合併後.png")
+
+    # 第二張照片：插在目前頁（第 1 頁）之後。
+    page.evaluate("PDFViewerApplication.page = 1")
+    page.wait_for_timeout(500)
+    choose_photo(page, work / "加照片" / "假照片.jpg")
+    second = add_photo(page, 3)
+    with pymupdf.open(stream=document_bytes(page), filetype="pdf") as document:
+        widths = [p.get_images(full=True)[0][2] if p.get_images() else 0 for p in document]
+        middle = document[1].get_images()[0][2:4]
+    pages, fields, notes = page_marks(document_bytes(page))
+    check("第二張照片插在目前頁之後，前一張往後移", len(pages) == 3 and abs(middle[1] / middle[0] - 1.414) < 0.02,
+          f"{widths} {middle}（{second:.1f} 秒）")
+    check("再合併一次：章、註記、表單值仍在", pages[0][1].count("Stamp") == 1 and notes == ["中文註記"] and fields == ["王小明 123"],
+          f"{pages} {notes} {fields}")
+    # 合併後的章與註記能不能再拖移（記錄實測結果）。
+    page.evaluate("PDFViewerApplication.page = 1")
+    page.click("#editorStampButton")
+    page.wait_for_timeout(1500)
+    stamps = page.locator(".stampEditor").count()
+    check("合併後：原有的章仍可選取編輯", stamps == 1, str(stamps))
+    page.click("#editorStampButton")
+    page.click("#editorFreeTextButton")
+    page.wait_for_timeout(1500)
+    notes_editable = page.locator(".freeTextEditor").count()
+    check("合併後：原有的中文註記仍可編輯", notes_editable == 1, str(notes_editable))
+    page.click("#editorFreeTextButton")
+    page.wait_for_timeout(500)
+
+    # 取消存檔：仍算未存。
+    page.evaluate("window.__mode = 'cancel'; window.__calls = []")
+    expire_activation(page)
+    page.keyboard.press(f"{MOD}+s")
+    page.wait_for_function("() => window.__calls.length")
+    page.wait_for_timeout(1500)
+    check("合併後取消存檔：仍算未存、原檔沒改", page.title().startswith("*") and page.evaluate(HAS_PROMPT) and pdf.read_bytes() == before)
+    page.evaluate("window.__mode = 'ok'")
+    count = downloads(page)
+    call = save(page, lambda: page.click("#downloadButton"))
+    pages, fields, notes = page_marks(pdf.read_bytes())
+    check("合併後儲存：系統存檔視窗、寫回原檔（不是下載）", call["name"] == pdf.name and downloads(page) == count, str(call))
+    check("存回的原檔：三頁、章、中文註記、表單值都在", len(pages) == 3 and pages[0][1].count("Stamp") == 1
+          and notes == ["中文註記"] and fields == ["王小明 123"], f"{pages} {notes} {fields}")
+    page.wait_for_function("() => !document.title.startsWith('*')", timeout=15000)
+    check("存檔後不再算未存", not page.evaluate(HAS_PROMPT), page.title())
+    expire_activation(page)
+    page.evaluate("window.__pick = '訂單-Yinji.pdf'")
+    call, locked = encrypt_click(page)
+    if locked:
+        with pymupdf.open(folder / "訂單-Yinji.pdf") as document:
+            left = [a.type[1] for p in document for a in p.annots()] + [w.field_name for p in document for w in p.widgets()]
+            info, count = document.metadata.get("encryption") or "", len(document)
+    check("合併後 qpdf 加密另存：AES-256、三頁、章、中文註記、表單都已壓平", bool(locked) and "256" in info and count == 3 and not left,
+          f"{info} {count} 頁 {left}" if locked else "沒寫出")
+    if locked:
+        image = cjk_render(locked)[0]
+        with pymupdf.open(stream=saved_first, filetype="pdf") as document:
+            boxes = [a.rect for a in document[0].annots() if a.type[1] == "FreeText"]
+            boxes += [w.rect for w in document[0].widgets()]
+        inks = [cjk_ink(image, rect)[0] for rect in boxes]
+        check("合併後加密另存：中文註記與表單值看得到字", len(inks) == 2 and min(inks) > 60, str(inks))
+    page.close()
+
+
+# ---- 中文文字註記與表單欄位：別的閱讀器（PDFium）要看得到字 ----
+
+CJK_SCALE = 2  # 算圖倍率（像素／點）
+CJK_FIELDS = {  # 名稱: (頁, 矩形, 值)
+    "single": (0, (72, 130, 300, 160), "王小明"),
+    "narrow": (0, (72, 180, 162, 196), "很長的中文欄位值需要縮小才放得下"),
+    "multi": (0, (72, 220, 300, 300), "第一行中文\n第二行 mixed ABC\n第三行很長很長很長很長很長很長很長很長很長很長要自動折行"),
+    "right": (0, (72, 320, 300, 344), "靠右中文"),
+    "comb": (0, (72, 350, 300, 374), "中文AB"),
+    "combo": (0, (72, 380, 200, 402), "乙方"),
+    "en": (0, (72, 410, 300, 434), "John Smith"),
+    "rot": (1, (72, 130, 100, 330), "旋轉頁欄位"),
+}
+CJK_NOTES = ["中文註記", "hello note", "ABC 中文\n第二行"]
+CJK_ROTATED_NOTE = "旋轉頁中文註記"
+
+
+def make_cjk_pdf(path):
+    document = pymupdf.open()
+    for number in range(2):
+        page = document.new_page()
+        page.insert_text((72, 100), "base text", fontsize=20)
+        for name, (index, rect, _) in CJK_FIELDS.items():
+            if index != number:
+                continue
+            widget = pymupdf.Widget()
+            widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+            widget.field_name = name
+            widget.rect = pymupdf.Rect(rect)
+            if name == "combo":
+                widget.field_type = pymupdf.PDF_WIDGET_TYPE_COMBOBOX
+                widget.choice_values = ["甲方", "乙方"]
+                widget.field_value = "甲方"
+            if name == "narrow":
+                widget.text_fontsize = 12
+            if name == "multi":
+                widget.field_flags = pymupdf.PDF_TX_FIELD_IS_MULTILINE
+                widget.text_fontsize = 12
+            if name == "comb":
+                widget.field_flags = pymupdf.PDF_TX_FIELD_IS_COMB
+                widget.text_maxlen = 8
+            added = page.add_widget(widget)
+            if name == "right":
+                document.xref_set_key(added.xref, "Q", "2")
+            if name == "rot":  # 旋轉頁上讀得正的欄位
+                document.xref_set_key(added.xref, "MK", "<</R 90>>")
+    document[1].set_rotation(90)
+    document.save(path)
+
+
+def cjk_rects(data):
+    """{(頁, 名稱或註記內容): (顯示座標矩形, 外觀串流)}。"""
+    out = {}
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        for number, page in enumerate(document):
+            items = [(a.info["content"].replace("\r", "\n"), a) for a in page.annots()]
+            items += [(w.field_name, w) for w in page.widgets()]
+            for key, item in items:
+                kind, value = document.xref_get_key(item.xref, "AP/N")
+                stream = document.xref_stream(int(value.split()[0])) if kind == "xref" else b""
+                out[number, key] = (item.rect * page.rotation_matrix, stream)
+    return out
+
+
+def cjk_render(data):
+    """用 PDFium 算圖（含表單層）；不用 MuPDF，它會自己補外觀，看不出缺字。"""
+    document = pdfium.PdfDocument(data)
+    document.init_forms()
+    images = [page.render(scale=CJK_SCALE, may_draw_forms=True).to_pil().convert("RGB") for page in document]
+    document.close()
+    return images
+
+
+def cjk_ink(image, rect):
+    """矩形內的墨跡：(像素數, 相對矩形左上的外框（點）, 紅色像素數)。"""
+    crop = image.crop([round(v * CJK_SCALE) for v in rect])
+    marks = crop.convert("L").point(lambda v: 255 if v < 190 else 0)
+    bbox = marks.getbbox()
+    red = count_pixels(crop, lambda r, g, b: r > 180 and g < 90 and b < 90)
+    return marks.histogram()[255], [v / CJK_SCALE for v in bbox] if bbox else None, red
+
+
+def cjk_check(data, rects, label):
+    images = cjk_render(data)
+    ink = {key: cjk_ink(images[key[0]], rect) for key, (rect, _) in rects.items()}
+    keys = [(index, name) for name, (index, _, _) in CJK_FIELDS.items()]
+    keys += [(0, note) for note in CJK_NOTES] + [(1, CJK_ROTATED_NOTE)]
+    missing = [(key, ink.get(key, (0,))[0]) for key in keys if ink.get(key, (0,))[0] < 60]
+    check(f"{label}：中文與英數的註記、欄位 PDFium 算圖都看得到字", not missing, str(missing))
+    if missing:
+        return images
+    # 欄位內的字留有邊距（沒有溢出被裁掉）。
+    for name in ("single", "narrow", "multi", "right", "comb"):
+        rect = rects[0, name][0]
+        _, (x0, y0, x1, y1), _ = ink[0, name]
+        check(f"{label}：欄位 {name} 的字在欄內、沒有貼邊被裁", x0 >= 0.5 and y0 >= 0.5 and x1 <= rect.width - 0.5
+              and y1 <= rect.height - 0.5, f"{(x0, y0, x1, y1)} 欄 {rect.width:.0f}×{rect.height:.0f}")
+    right = ink[0, "right"][1]
+    check(f"{label}：靠右欄位靠右", right[0] > 100 and right[2] > rects[0, "right"][0].width - 6, str(right))
+    multi = ink[0, "multi"][1]
+    check(f"{label}：多行欄位分成多行", multi[3] - multi[1] > 45, str(multi))
+    rot, note = ink[1, "rot"][1], ink[1, CJK_ROTATED_NOTE][1]
+    check(f"{label}：旋轉頁的欄位與註記是橫的（讀得正）",
+          rot[2] - rot[0] > 3 * (rot[3] - rot[1]) and note[2] - note[0] > 3 * (note[3] - note[1]), f"{rot} {note}")
+    red = ink[0, "中文註記"]
+    check(f"{label}：中文註記的顏色（紅）與字級（20 點）", red[2] > 100 and 14 < red[1][3] - red[1][1] < 23, str(red))
+    return images
+
+
+def cjk_note(page, number, text, x, y, size, color="#000000"):
+    for kind, value in ((11, size), (12, color)):  # FREETEXT_SIZE、FREETEXT_COLOR
+        page.evaluate("([type, value]) => PDFViewerApplication.eventBus.dispatch('switchannotationeditorparams',"
+                      " {source: null, type, value})", [kind, value])
+    target = page.locator("#viewer .page").nth(number).bounding_box()
+    page.mouse.click(target["x"] + x, target["y"] + y)
+    page.wait_for_selector(".freeTextEditor .internal:focus")
+    for index, line in enumerate(text.split("\n")):
+        if index:
+            page.keyboard.press("Enter")
+        page.keyboard.type(line)
+    page.keyboard.press("Escape")  # 定稿
+    page.wait_for_timeout(300)
+    page.keyboard.press("Escape")  # 取消選取：下一則的字級、顏色才不會改到這則
+    page.wait_for_timeout(300)
+
+
+def editor_mode(page, mode):
+    """直接切換編輯模式（工具鈕在面板收起時按下只會重開面板）。"""
+    page.evaluate("mode => PDFViewerApplication.eventBus.dispatch('switchannotationeditormode', {source: null, mode})", mode)
+    page.wait_for_function("mode => PDFViewerApplication.pdfViewer.annotationEditorMode === mode", arg=mode)
+    page.wait_for_timeout(500)
+
+
+def cjk_tests(pw, work):
+    folder = work / "中文外觀"
+    folder.mkdir()
+    pdf = folder / "表單.pdf"
+    make_cjk_pdf(pdf)
+    context = launch(pw, str(work / "profile-cjk"))
+    allow_file_access(context)
+    page = open_pdf(context, pdf)
+    page.evaluate("PDFViewerApplication.pdfViewer.currentScale = 1")
+    page.wait_for_selector('#viewer .annotationLayer input[name="single"]')
+
+    def fill(name):
+        value = CJK_FIELDS[name][2]
+        if name == "combo":
+            page.select_option(f'#viewer .annotationLayer select[name="{name}"]', value)
+        else:
+            page.fill(f'#viewer .annotationLayer [name="{name}"]', value)
+
+    for name, (index, _, _) in CJK_FIELDS.items():
+        if index == 0:
+            fill(name)
+    editor_mode(page, 3)  # 文字註記
+    for (text, size, color), y in zip(zip(CJK_NOTES, (20, 14, 14), ("#ff0000", "#000000", "#000000")), (300, 380, 440)):
+        cjk_note(page, 0, text, 480, y, size, color)
+    editor_mode(page, 0)
+    page.evaluate("PDFViewerApplication.page = 2")
+    page.wait_for_selector('#viewer .annotationLayer input[name="rot"]')
+    fill("rot")
+    editor_mode(page, 3)
+    cjk_note(page, 1, CJK_ROTATED_NOTE, 450, 250, 14)
+    editor_mode(page, 0)
+
+    saved = base64.b64decode(page.evaluate(
+        "PDFViewerApplication.pdfDocument.saveDocument().then(d => btoa(Array.from(d, b => String.fromCharCode(b)).join('')))"))
+    (folder / "一般儲存.pdf").write_bytes(saved)
+    rects = cjk_rects(saved)
+    plain = cjk_check(saved, rects, "一般儲存")
+    check("英數不受影響：英文註記與欄位仍是 pdf.js 的文字外觀",
+          all(b"Tj" in s and b"YjText" not in s for s in (rects[0, "hello note"][1], rects[0, "en"][1]))
+          and b"YjText" in rects[0, "中文註記"][1] and b"YjText" in rects[0, "single"][1])
+    with pymupdf.open(stream=saved, filetype="pdf") as document:
+        need = document.xref_get_key(document.pdf_catalog(), "AcroForm/NeedAppearances")
+    check("一般儲存：沒有設 NeedAppearances", need[1] != "true", str(need))
+
+    expire_activation(page)
+    page.evaluate("window.__pick = '表單-Yinji.pdf'")
+    call, locked = encrypt_click(page)
+    if locked:
+        with pymupdf.open(stream=locked, filetype="pdf") as document:
+            left = [a.type[1] for p in document for a in p.annots()] + [w.field_name for p in document for w in p.widgets()]
+            info = document.metadata.get("encryption") or ""
+        check("加密另存：AES-256、註記與欄位都已壓平", "256" in info and not left, f"{info} {left}")
+        images = cjk_check(locked, rects, "加密另存")
+        SHOTS.mkdir(exist_ok=True)
+        (SHOTS / "cjk-加密另存.pdf").write_bytes(locked)
+        (SHOTS / "cjk-一般儲存.pdf").write_bytes(saved)
+        sheet = Image.new("RGB", (sum(i.width for i in (plain[0], images[0], images[1])) + 40, plain[0].height), (90, 90, 90))
+        x = 0
+        for image in (plain[0], images[0], images[1]):
+            sheet.paste(image, (x, 0))
+            x += image.width + 20
+        sheet.save(SHOTS / "cjk-對照.png")
+    else:
+        check("加密另存：中文表單與註記有寫出檔案", False)
+    page.close()
+
+    # 一般儲存的檔案重開後，中文註記仍可編輯，內容、顏色照舊。
+    page = open_pdf(context, folder / "一般儲存.pdf")
+    editor_mode(page, 3)
+    page.wait_for_selector(".freeTextEditor")
+    page.wait_for_timeout(1000)
+    editors = page.evaluate("Array.from(document.querySelectorAll('.page[data-page-number=\"1\"] .freeTextEditor .internal'),"
+                            " e => [e.innerText.trim().replaceAll('\\u00a0', ' '), getComputedStyle(e).color])")
+    texts = sorted(t for t, _ in editors)
+    check("重開：三則註記仍可編輯、內容照舊", texts == sorted(CJK_NOTES), str(editors))
+    check("重開：中文註記顏色照舊", ["中文註記", "rgb(255, 0, 0)"] in editors, str(editors))
+    page.close()
+    extension_errors(context, "中文外觀")
+    context.close()
+    cjk_no_canvas_tests(pw, work, pdf)
+
+
+def cjk_no_canvas_tests(pw, work, pdf):
+    """worker 配置不出畫布時（用改過的擴充功能副本模擬）：欄位值照存，改設 NeedAppearances。"""
+    broken = work / "extension-nocanvas"
+    shutil.copytree(EXTENSION, broken)
+    worker = broken / "content/build/pdf.worker.mjs"
+    worker.write_text("globalThis.OffscreenCanvas = class { constructor() { throw new RangeError('canvas'); } };\n"
+                      + worker.read_text(encoding="utf-8"), encoding="utf-8")
+    context = launch(pw, str(work / "profile-nocanvas"), extension=str(broken))
+    allow_file_access(context)
+    page = open_pdf(context, pdf)
+    page.fill('#viewer .annotationLayer [name="single"]', "中文值")
+    saved = page.evaluate(
+        "PDFViewerApplication.pdfDocument.saveDocument()"
+        ".then(d => btoa(Array.from(d, b => String.fromCharCode(b)).join('')), e => '')")
+    values, need = [], None
+    if saved:
+        with pymupdf.open(stream=base64.b64decode(saved), filetype="pdf") as document:
+            values = [w.field_value for w in document[0].widgets() if w.field_name == "single"]
+            need = document.xref_get_key(document.pdf_catalog(), "AcroForm")
+            need = document.xref_object(int(need[1].split()[0])) if need[0] == "xref" else need[1]
+    check("畫不出中文外觀：欄位值照存、設 NeedAppearances", values == ["中文值"] and "/NeedAppearances true" in (need or ""),
+          f"{values} {need}")
+    editor_mode(page, 3)
+    cjk_note(page, 0, "中文註記", 480, 300, 14)
+    editor_mode(page, 0)
+    outcome = page.evaluate("PDFViewerApplication.pdfDocument.saveDocument().then(() => 'saved', e => e.message)")
+    check("畫不出中文外觀：文字註記不會默默不見（存檔丟出錯誤）", "yjTextImage" in outcome, outcome)
+    page.evaluate(FAKE_PICKER)
+    # 網頁上的 PDF 走上游的下載儲存（file: 走覆寫原檔，錯誤本來就會顯示）。
+    page.evaluate("PDFViewerApplication._downloadUrl = 'https://example.invalid/form.pdf'")
+    page.evaluate("PDFViewerApplication.save()")
+    alerts = page.evaluate("window.__alerts")
+    check("畫不出中文外觀：下載儲存時告知下載的是原檔", len(alerts) == 1 and "不含" in alerts[0], str(alerts))
+    page.close()
+    context.close()
+
+
+def refuse_tests(context, work):
+    folder = work / "擋下"
+    folder.mkdir()
+    pdf = folder / "一般.pdf"
+    make_pdf(pdf)
+    secret = folder / "有密碼.pdf"
+    with pymupdf.open(pdf) as document:
+        document.save(secret, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="open-1234", owner_pw="owner-1234")
+    page = context.new_page()
+    page.goto(secret.as_uri())
+    page.wait_for_selector("#password", state="visible", timeout=LOAD_WAIT_MS)
+    page.fill("#password", "open-1234")
+    page.click("#passwordSubmit")
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    page.evaluate(FAKE_PICKER)
+    page.click("#pdfstampPhoto")
+    page.wait_for_function("() => window.__alerts.length")
+    check("加密的 PDF：擋下並提示", "有加密" in page.evaluate("window.__alerts[0]") and page.locator(PANEL_OPEN).count() == 0)
+    page.close()
+
+    signed = folder / "已簽章.pdf"
+    make_signature_pdf(signed, True)
+    page = open_pdf(context, signed)
+    asked, answers = [], [False, True]
+    page.on("dialog", lambda d: (asked.append(d.message), d.accept() if answers.pop(0) else d.dismiss()))
+    choose_photo(page, TEMPLATE_PHOTO)
+    check("已開 PDF：按鈕顯示「插入下一頁」", page.text_content("#scan-add") == "插入下一頁", page.text_content("#scan-add"))
+    page.click("#scan-add")
+    page.wait_for_function("() => !document.querySelector('#scan-add').disabled", timeout=60000)
+    check("有簽章：先提醒，按取消不合併", len(asked) == 1 and "簽章" in asked[0]
+          and page.evaluate("PDFViewerApplication.pdfDocument.numPages") == 1, str(asked))
+    add_photo(page, 2)
+    check("有簽章：按確定才合併", len(asked) == 2)
+    page.close()
+
+
+def open_pdf_tests(context, work, seal):
+    """空白檢視器開 PDF：檔案選擇、拖放、有密碼。"""
+    folder = work / "從空白開 PDF"
+    folder.mkdir()
+    pdf = folder / "報價單.pdf"
+    make_pdf(pdf)
+    original = pdf.read_bytes()
+    page = blank_viewer(context)
+    with page.expect_file_chooser() as chooser:
+        page.click("#pdfstampBlankOpen")
+    chooser.value.set_files(str(pdf))
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    name = page.evaluate("PDFViewerApplication._docFilename")
+    check("空白開 PDF（選檔）：保留檔名、沒有「未存」", name == pdf.name and not page.evaluate(HAS_PROMPT)
+          and page.locator("#pdfstampBlank").count() == 0, name)
+    bind_disk(page, folder)
+    page.evaluate(FAKE_PICKER)
+    add_signature(page, seal)
+    expire_activation(page)
+    call, data = encrypt_click(page)
+    check("空白開 PDF：加密另存建議檔名、起始位置", call["name"] == "報價單-Yinji.pdf" and call["startIn"] == "desktop"
+          and data is not None, str(call))
+    page.evaluate("() => { window.__calls = []; window.__downloads = []; }")
+    page.keyboard.press(f"{MOD}+s")
+    page.wait_for_function("() => window.__downloads.length", timeout=15000)
+    check("空白開 PDF：儲存走下載、原檔沒改", page.evaluate("window.__downloads") == [pdf.name]
+          and page.evaluate("window.__calls.length") == 0 and pdf.read_bytes() == original)
+    page.close()
+
+    page = blank_viewer(context)
+    page.evaluate(
+        """b64 => {
+          const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([bytes], "拖進來.pdf", { type: "application/pdf" }));
+          window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, cancelable: true }));
+        }""", base64.b64encode(original).decode())
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    check("空白開 PDF（拖放）", page.evaluate("PDFViewerApplication._docFilename") == "拖進來.pdf")
+    page.close()
+
+    secret = folder / "有密碼.pdf"
+    with pymupdf.open(pdf) as document:
+        document.save(secret, encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="open-1234", owner_pw="owner-1234")
+    page = blank_viewer(context)
+    page.set_input_files("#pdfstampOpenFile", str(secret))
+    page.wait_for_selector("#password", state="visible", timeout=LOAD_WAIT_MS)
+    page.fill("#password", "open-1234")
+    page.click("#passwordSubmit")
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    check("空白開 PDF：有密碼的問密碼後開得起來", page.evaluate("PDFViewerApplication._docFilename") == secret.name)
+    page.close()
+
+
+def insert_pdf_tests(context, work):
+    """工具列按鈕：兩種文字、插入多頁 PDF、擋加密與壞檔、沒開文件時開啟。"""
+    folder = work / "插入 PDF"
+    folder.mkdir()
+    SHOTS.mkdir(exist_ok=True)
+
+    def text_pdf(name, *texts, **save):
+        path = folder / name
+        with pymupdf.open() as document:
+            for text in texts:
+                document.new_page().insert_text((72, 72), text, fontsize=24)
+            document.save(path, **save)
+        return path
+
+    def texts(data):
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            return [p.get_text().strip() for p in document]
+
+    def label(page):
+        return page.inner_text("#pdfstampPhoto").strip()
+
+    def pick(page, path):
+        with page.expect_file_chooser() as chooser:
+            page.click("#pdfstampPhoto")
+        chooser.value.set_files(str(path))
+
+    base = text_pdf("原文件.pdf", "BASE-1", "BASE-2")
+    added = text_pdf("插入.pdf", "ADD-1", "ADD-2", "ADD-3")
+    secret = text_pdf("加密.pdf", "S", encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="open-1234", owner_pw="o-1234")
+    owner = text_pdf("僅權限密碼.pdf", "O", encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="o-1234")
+    broken = folder / "壞檔.pdf"
+    broken.write_bytes(b"%PDF-1.7\n" + b"x" * 300)
+    originals = {p: p.read_bytes() for p in (added, secret, owner, broken)}
+
+    page = blank_viewer(context)
+    check("沒開文件：按鈕顯示「開啟」", label(page) == "開啟", label(page))
+    pick(page, base)
+    page.wait_for_function("() => document.querySelector('#pdfstampPhoto').innerText.trim() === '插入頁面'", timeout=LOAD_WAIT_MS)
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    check("沒開文件從按鈕選 PDF：開啟、按鈕變「插入頁面」",
+          texts(document_bytes(page)) == ["BASE-1", "BASE-2"] and page.evaluate("PDFViewerApplication._docFilename") == base.name)
+    page.screenshot(path=SHOTS / "toolbar-插入頁面.png")
+
+    page.evaluate(FAKE_PICKER)
+    for name, path, expected in (("加密", secret, "有加密"), ("僅權限密碼", owner, "有加密"), ("壞檔", broken, "無法開啟")):
+        page.evaluate("window.__alerts = []")
+        pick(page, path)
+        page.wait_for_function("() => window.__alerts.length", timeout=60000)
+        check(f"插入{name}的 PDF：提示、原文件不變", expected in page.evaluate("window.__alerts[0]")
+              and texts(document_bytes(page)) == ["BASE-1", "BASE-2"] and not page.evaluate(HAS_PROMPT)
+              and page.locator("dialog[open]").count() == 0, page.evaluate("window.__alerts[0]"))
+
+    page.close()
+
+    # 用 file: 開原文件：插入後按儲存寫回原檔。
+    page = open_pdf(context, base)
+    page.evaluate(FAKE_PICKER)
+    check("已開 PDF（直接開檔）：按鈕顯示「插入頁面」", label(page) == "插入頁面", label(page))
+    pick(page, added)
+    page.wait_for_function("() => PDFViewerApplication.pdfDocument?.numPages === 5 && PDFViewerApplication.page === 2", timeout=60000)
+    expected = ["BASE-1", "ADD-1", "ADD-2", "ADD-3", "BASE-2"]
+    check("插入多頁 PDF：插在目前頁之後、跳到插入的第一頁", texts(document_bytes(page)) == expected, str(texts(document_bytes(page))))
+    page.wait_for_selector("#viewer .page canvas", timeout=LOAD_WAIT_MS)
+    save(page, lambda: page.click("#downloadButton"))
+    check("插入後可存檔、內容都在", texts(base.read_bytes()) == expected, str(texts(base.read_bytes())))
+    check("被插入與被擋的 PDF 原檔沒有改", all(p.read_bytes() == data for p, data in originals.items()))
+    page.close()
+
+
+def add_annot(document, page, body):
+    """在頁面的 /Annots 加一個手寫的註記物件。"""
+    xref = document.get_new_xref()
+    document.update_object(xref, body)
+    kind, value = document.xref_get_key(page.xref, "Annots")
+    items = value[1:-1] if kind == "array" else ""
+    document.xref_set_key(page.xref, "Annots", f"[{items} {xref} 0 R]")
+    return xref
+
+
+def make_hostile_pdf(path):
+    """帶各種主動內容的 PDF；要拿掉的東西都含 EVIL，要保留的連結含 KEEP。"""
+    with pymupdf.open() as document:
+        for text in ("HOSTILE-1", "HOSTILE-2"):
+            document.new_page().insert_text((72, 72), text, fontsize=24)
+        first = document[0]
+        widget = pymupdf.Widget()
+        widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+        widget.field_name, widget.rect = "hostile", pymupdf.Rect(72, 300, 300, 320)
+        field = first.add_widget(widget).xref
+        js = lambda name: f"<</S/JavaScript/JS(app.alert\\('EVIL_{name}'\\))>>"
+        document.xref_set_key(field, "A", "<</S/SubmitForm/F(http://EVIL_submit.example/)>>")
+        document.xref_set_key(field, "AA", f"<</K {js('field_aa')}>>")
+        kind, value = document.xref_get_key(document.pdf_catalog(), "AcroForm")
+        if kind == "xref":
+            document.xref_set_key(int(value.split()[0]), "CO", f"[{field} 0 R]")
+        else:
+            document.xref_set_key(document.pdf_catalog(), "AcroForm/CO", f"[{field} 0 R]")
+        document.xref_set_key(document[0].xref, "AA", f"<</O {js('page_aa')}>>")
+        second = document[1].xref
+        link = lambda y, action: add_annot(
+            document, document[0], f"<</Type/Annot/Subtype/Link/Rect[72 {y} 200 {y + 20}]/A {action}>>")
+        link(100, js("link"))
+        link(130, "<</S/Launch/F(EVIL_launch.exe)>>")
+        link(160, f"<</S/GoTo/D[{second} 0 R/Fit]/Next {js('next')}>>")
+        link(190, "<</S/URI/URI(https://KEEP.example/)>>")
+        link(220, "<</S/GoToR/F(EVIL_remote.pdf)/D[0/Fit]>>")
+        link(250, "<</S/URI/URI(javascript:EVIL_jsuri)>>")
+        link(280, "<</S/URI/URI(file:///EVIL_fileuri)>>")
+        link(310, f"<</Next {js('bare_next')}>>")
+
+        def stream(body, content=b"x"):
+            xref = document.get_new_xref()
+            document.update_object(xref, body)
+            document.update_stream(xref, content, new=True)
+            return xref
+
+        link(340, f"{stream('<</S/JavaScript/JS(EVIL_stream_action)>>')} 0 R")
+        link(370, f"{stream('<</S/Launch/F(EVIL_stream_launch)>>')} 0 R")
+        add_annot(document, document[0], "<</Type/Annot/Subtype/Link/Rect[72 400 200 420]/AA<</U "
+                  f"{stream('<</S/JavaScript/JS(EVIL_stream_aa)>>')} 0 R>>>>")
+        payload = stream("<</Type/EmbeddedFile>>", b"EVIL_stream_payload")
+        files = stream(f"<</F {payload} 0 R>>")
+        add_annot(document, document[0], "<</Type/Annot/Subtype/Square/Rect[72 430 200 450]"
+                  f"/AF[<</Type/Filespec/F(a.bin)/EF {files} 0 R>>]>>")
+        document[0].add_file_annot((300, 100), b"EVIL_attachment_annot", "EVIL_annot.txt")
+        document.embfile_add("EVIL_embedded.txt", b"EVIL_embedded_data")
+        document.set_toc([[1, "HOSTILE-OUTLINE", 1]])
+        root = int(document.xref_get_key(document.pdf_catalog(), "Outlines")[1].split()[0])
+        outline = int(document.xref_get_key(root, "First")[1].split()[0])
+        document.xref_set_key(outline, "Dest", "null")
+        document.xref_set_key(outline, "A", js("outline"))
+        document.save(path)
+
+
+def make_own_pdf(path):
+    """使用者自己的文件：它本來就有的腳本與附檔要原樣保留。"""
+    with pymupdf.open() as document:
+        for text in ("MINE-1", "MINE-2"):
+            document.new_page().insert_text((72, 72), text, fontsize=24)
+        add_annot(document, document[0], "<</Type/Annot/Subtype/Link/Rect[72 100 200 120]"
+                  "/A <</S/JavaScript/JS(MINE_js)>>>>")
+        document[0].add_file_annot((300, 100), b"MINE_attachment_annot", "MINE_annot.txt")
+        document.embfile_add("MINE_embedded.txt", b"MINE_embedded_data")
+        document.save(path)
+
+
+def pdf_text(data):
+    """每個物件的內容與解開的串流接成一串。"""
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        parts = []
+        for xref in range(1, document.xref_length()):
+            parts.append(document.xref_object(xref, compressed=True))
+            if document.xref_is_stream(xref):
+                parts.append(document.xref_stream(xref).decode("latin-1"))
+        return "\n".join(parts)
+
+
+def insert_hostile_tests(context, work, seal):
+    """插入他人的 PDF：主動內容與附檔不併進來；自己文件的照舊。插入有簽章的 PDF 要先問。"""
+    folder = work / "插入惡意 PDF"
+    folder.mkdir()
+    hostile = folder / "惡意.pdf"
+    make_hostile_pdf(hostile)
+    source = pdf_text(hostile.read_bytes())
+    evil = sorted(set(re.findall(r"EVIL_\w+", source)))
+    check("惡意樣本：各種主動內容都放進去了", {"EVIL_page_aa", "EVIL_field_aa", "EVIL_link", "EVIL_launch", "EVIL_submit",
+          "EVIL_next", "EVIL_remote", "EVIL_outline", "EVIL_attachment_annot", "EVIL_embedded_data", "EVIL_jsuri",
+          "EVIL_fileuri", "EVIL_bare_next", "EVIL_stream_action", "EVIL_stream_launch", "EVIL_stream_aa",
+          "EVIL_stream_payload"} <= set(evil), str(evil))
+    for edited in (False, True):
+        label = "（原文件有未存的章）" if edited else ""
+        own = folder / f"自己的{int(edited)}.pdf"
+        make_own_pdf(own)
+        page = open_pdf(context, own)
+        if edited:
+            add_signature(page, seal)
+        with page.expect_file_chooser() as chooser:
+            page.click("#pdfstampPhoto")
+        chooser.value.set_files(str(hostile))
+        page.wait_for_function("() => PDFViewerApplication.pdfDocument?.numPages === 4", timeout=60000)
+        data = document_bytes(page)
+        text = pdf_text(data)
+        left = sorted(set(re.findall(r"EVIL_\w+", text)))
+        check(f"插入他人 PDF：主動內容與附檔沒有併進來{label}", not left, str(left))
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            inserted = document[1]
+            links = inserted.get_links()
+            uris = [l["uri"] for l in links if l.get("uri")]
+            gotos = [l["page"] for l in links if l["kind"] == pymupdf.LINK_GOTO]
+            notes = [a.type[1] for a in inserted.annots()]
+            aa = document.xref_get_key(inserted.xref, "AA")[0]
+            form = document.xref_get_key(document.pdf_catalog(), "AcroForm")
+            form = document.xref_object(int(form[1].split()[0])) if form[0] == "xref" else form[1]
+            fields = [w.field_name for w in inserted.widgets()]
+            names = document.embfile_names()
+            own_notes = [a.type[1] for a in document[0].annots()]
+        check(f"插入他人 PDF：GoTo、URI 連結與欄位還在{label}",
+              uris == ["https://KEEP.example/"] and gotos == [2] and fields == ["hostile"], f"{uris} {gotos} {fields}")
+        check(f"插入他人 PDF：沒有附檔註記、頁面 AA、計算順序{label}",
+              "FileAttachment" not in notes and aa == "null" and "/CO" not in form, f"{notes} {aa} {form}")
+        check(f"自己文件的腳本與附檔照舊{label}",
+              all(mark in text for mark in ("MINE_js", "MINE_attachment_annot", "MINE_embedded_data"))
+              and names == ["MINE_embedded.txt"] and "FileAttachment" in own_notes, f"{names} {own_notes}")
+        page.close()
+
+    signed = folder / "要插入的已簽章.pdf"
+    make_signature_pdf(signed, True)
+    plain = folder / "沒簽章.pdf"
+    make_pdf(plain)
+    page = open_pdf(context, plain)
+    asked, answers = [], [False, True]
+    page.on("dialog", lambda d: (asked.append(d.message), d.accept() if answers.pop(0) else d.dismiss()))
+
+    def pick():
+        with page.expect_file_chooser() as chooser:
+            page.click("#pdfstampPhoto")
+        chooser.value.set_files(str(signed))
+
+    pick()
+    page.wait_for_timeout(3000)
+    check("插入已簽章的 PDF：先提醒是要插入的那份，按取消不合併", len(asked) == 1 and "要插入的 PDF 有數位簽章" in asked[0]
+          and page.evaluate("PDFViewerApplication.pdfDocument.numPages") == 1, str(asked))
+    if asked:
+        pick()
+        page.wait_for_function("() => PDFViewerApplication.pdfDocument?.numPages === 2", timeout=60000)
+        check("插入已簽章的 PDF：按確定才合併", len(asked) == 2, str(asked))
+    page.close()
+
+
+def photo_limit_tests(context, work):
+    """很大的照片縮到長邊 5000；畫布配置失敗要有訊息。"""
+    folder = work / "大照片"
+    folder.mkdir()
+    huge = folder / "超寬.png"
+    Image.new("RGB", (12000, 600), (240, 240, 240)).save(huge)
+    plain = folder / "一般.pdf"
+    make_pdf(plain)
+    page = open_pdf(context, plain)
+    choose_photo(page, huge)
+    box = page.get_attribute("#pdfstampPhotoDialog svg", "viewBox")
+    check("加照片：超大照片的原圖長邊縮到 5000", box == "0 0 5000 250", box)
+    page.close()
+
+    page = open_pdf(context, plain)
+    page.evaluate(FAKE_PICKER)
+    page.evaluate("HTMLCanvasElement.prototype.getContext = () => null")
+    page.set_input_files("#pdfstampPhotoFile", str(huge))
+    try:
+        page.wait_for_function("() => window.__alerts.length", timeout=15000)
+    except Exception:
+        pass
+    alerts = page.evaluate("window.__alerts")
+    check("加照片：畫布配置失敗顯示白話錯誤", bool(alerts) and "無法開啟這張圖片" in alerts[0]
+          and page.locator(PANEL_OPEN).count() == 0, str(alerts))
+    page.close()
+
+
 def run_groups(pw, work, names):
     for name in names:
         if name == "cold_starts":
             timed(name, cold_starts, pw, work, COLD_STARTS)
+        elif name.startswith("signature-persist:"):
+            timed(name, persist_tests, pw, work, int(name.split(":")[1]))
         elif name == "language-mixed":
             timed(name, language_mixed_tests, pw, work)
         elif name.startswith("language-"):
@@ -3019,6 +4861,7 @@ def main_flow(pw, work):
         open_list(page)
     count = page.locator(".toolbarAddSignatureButton").count()
     page.once("dialog", lambda d: d.accept())
+    page.click("#pdfstampSheetManage")
     page.locator(".toolbarAddSignatureButtonContainer .deleteButton").last.click()
     time.sleep(1)
     check("清單項目可刪除", page.locator(".toolbarAddSignatureButton").count() == count - 1,
@@ -3112,13 +4955,14 @@ def main(work):
     SHOTS.mkdir(exist_ok=True)
     with sync_playwright() as pw:
         main_flow(pw, work)
-        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "signature-persist", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
+        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "signature-persist", "scan", "cjk", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
     print_timings()
     print(f"結果：{sum(results)}/{len(results)} PASS")
     return 0 if all(results) else 1
 
 
 GROUP_FUNCTIONS = {
+    "scan": scan_tests, "cjk": cjk_tests,
     "source": source_tests, "encrypt": encrypt_tests, "overwrite": overwrite_group, "ink": ink_tests,
     "cleanup": cleanup_tests, "update": update_tests, "access": file_access_tests,
     "menus": menu_tests, "signature-persist": persist_tests,
@@ -3128,13 +4972,19 @@ COLD_STARTS = 5  # 預設流程的冷啟動次數；--cold-starts N 可拉高（
 PARALLEL_GROUPS = [
     ["encrypt", "overwrite"], ["main"], ["cold_starts"], ["source"],
     ["signature-persist"],
-    ["ink", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
+    ["ink", "scan", "cjk", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
 ]
+if sys.platform.startswith("linux"):  # Linux（8 核 podman）：最長的行程決定總時間，signature-persist 拆三份
+    PARALLEL_GROUPS = [
+        ["main"], ["encrypt"], ["overwrite", "ink"], ["source", "cjk"], ["scan", "cold_starts"],
+        ["menus", "cleanup", "update", "access", "language-en", "language-ja", "language-zh", "language-mixed"],
+        ["signature-persist:0"], ["signature-persist:1"], ["signature-persist:2"],
+    ]
 if sys.platform == "win32":  # Windows（Edge）：5 個行程，各組耗時接近（encrypt 與 overwrite 拆開、source 與 overwrite 同一行程）
     PARALLEL_GROUPS = [
         ["encrypt"], ["main"], ["overwrite", "source"], ["cold_starts", "ink"],
         ["signature-persist"],
-        ["cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
+        ["scan", "cjk", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
     ]
 
 
@@ -3161,8 +5011,8 @@ def parallel(args):
     outputs = {}
 
     def pump(names, process):
-        tag = "+".join(names)[:12]
-        lines = outputs[tag] = []
+        tag = "+".join(names)[:20]
+        lines = outputs["+".join(names)] = []
         for raw in process.stdout:  # 即時印出並加上群組前綴，卡住時看得出卡在哪一組
             line = raw.decode("utf-8", "replace").rstrip("\n")
             lines.append(line)
@@ -3176,7 +5026,7 @@ def parallel(args):
     for thread, (names, process) in zip(pumps, jobs):
         process.wait()
         thread.join()
-        output = "\n".join(outputs["+".join(names)[:12]])
+        output = "\n".join(outputs["+".join(names)])
         match = re.search(r"結果：(\d+)/(\d+) PASS", output)
         if match:
             passed += int(match.group(1))
@@ -3238,13 +5088,13 @@ if __name__ == "__main__":
             process.stop()
     atexit.register(cleanup)
     if hasattr(signal, "alarm"):
-        # 自帶 20 分鐘存活上限（SIGALRM），或被 gtimeout 送 SIGTERM 時，先收整組瀏覽器再離開
+        # 自帶 30 分鐘存活上限（SIGALRM），或被 gtimeout 送 SIGTERM 時，先收整組瀏覽器再離開
         def give_up(*_):  # 不靠例外一路往上收（playwright 卡住時會收不完），直接收整組瀏覽器後離開
             cleanup()
             os._exit(1)
         signal.signal(signal.SIGALRM, give_up)
         signal.signal(signal.SIGTERM, give_up)
-        signal.alarm(1200)
+        signal.alarm(1800)
     else:  # Windows 沒有 SIGALRM：用計時緒到點直接結束（atexit 不會跑，瀏覽器行程交給作業系統）
         def give_up():
             for process in PROCESSES:
@@ -3262,12 +5112,12 @@ if __name__ == "__main__":
         COLD_STARTS = int(rest[index + 1])
         del rest[index:index + 2]
     with tempfile.TemporaryDirectory(dir=HERE) as temp:
-        # 無參數：macOS、Windows 群組平行跑，Linux 循序；--parallel／--serial 強制其一；--groups a,b：只跑指定群組（平行模式的子行程用）；
+        # 無參數：群組平行跑；--parallel／--serial 強制其一；--groups a,b：只跑指定群組（平行模式的子行程用）；
         # 另保留 encrypt／source／access／ink 單獨跑的開發用法
         work = Path(temp).resolve()
         if rest[:1] == ["--groups"]:
             code = only_groups(work, rest[1].split(","))
-        elif rest == ["--serial"] or (not rest and sys.platform.startswith("linux")):
+        elif rest == ["--serial"]:
             code = main(work)
         elif rest == ["source"]:
             code = only_source(work)

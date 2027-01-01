@@ -15,8 +15,9 @@ Mozilla PDF.js Yinji modified (Apache License 2.0, section 4(b)).
 
 3. Files of PDF.js that Yinji modified (done by patch.py in the source repository)
    Apache License 2.0 files:
-   - src/display/editor/stamp.js, src/display/editor/tools.js
-   - web/app.js, web/app_options.js, web/chromecom.js, web/signature_manager.js, web/toolbar.js
+   - src/core/annotation.js, src/core/editor/pdf_editor.js, src/core/worker.js, src/display/editor/stamp.js, src/display/editor/tools.js
+   - web/app.js, web/app_options.js, web/chromecom.js, web/pdf_viewer.js, web/signature_manager.js, web/toolbar.js,
+     web/ui_utils.js
      (these are built into content/web/viewer.mjs and content/build/*.mjs of this package;
      the modification statement for those built files is this list)
    - web/viewer.html, web/viewer.css, web/viewer-snippet-chrome-overlays.html
@@ -25,16 +26,25 @@ Mozilla PDF.js Yinji modified (Apache License 2.0, section 4(b)).
      (telemetry.js removed; pdfstamp_background.js added), options/options.html, options/options.js
    - extension icons (icon16.png, icon48.png, icon128.png) replaced
    Mozilla Public License 2.0 files:
-   - web/locale/en-US/viewer.ftl, web/locale/zh-TW/viewer.ftl, web/locale/zh-CN/viewer.ftl,
-     web/locale/ja/viewer.ftl — Yinji appended the strings of the "Allow access to file URLs" dialog.
-     The source of these files (as modified) is in the repository above, in l10n files patched by patch.py.
+   - l10n/en-US/viewer.ftl, l10n/zh-TW/viewer.ftl, l10n/zh-CN/viewer.ftl, l10n/ja/viewer.ftl
+     (web/locale/<language>/viewer.ftl in this package).
+     In all four, Yinji appended the strings of the "Allow access to file URLs" dialog.
+     In en-US, zh-TW and ja, Yinji also reworded existing strings that mentioned uploading (signature image
+     placeholder and error messages, and "uploading file" status texts). In ja, the string
+     pdfjs-page-scale-fit was also shortened. zh-CN has appended strings only.
+     These changes are made by patch.py in the repository above, which is the source of the modified files.
    Removed: PDF.js telemetry, the "alarms" and "tabs" permissions, the embedded-JavaScript sandbox (QuickJS).
 
 4. Files added by Yinji (Apache License 2.0)
-   pdfstamp_signature.js, pdfstamp_save.js, pdfstamp_encrypt.js, pdfstamp_security.js, yinji_name.js,
-   pdfstamp_signature_storage.js, handle_db.js, pdfstamp_background.js, options page files (options.css, pdfstamp.js,
-   i18n.js, status.js, signatures.js, signature_storage.js), _locales/*,
-   images/pdfstamp-encrypt.svg.
+   - Viewer: pdfstamp_signature.js, pdfstamp_signature_storage.js, pdfstamp_save.js, pdfstamp_encrypt.js,
+     pdfstamp_security.js, yinji_name.js, yinji_ui.js (toolbar and signature panel); pdfstamp_photo.js,
+     scan_core.js, edge_detect.js ("Insert pages / Open"); qpdf_worker.js;
+     images/pdfstamp-encrypt.svg, images/pdfstamp-lock.svg, images/pdfstamp-photo.svg;
+     the rules of viewer_theme.css and pdfstamp_photo.css (appended to viewer.css)
+   - Built into content/build/pdf.worker.mjs: yinji_text_image.js (appearance images for text the PDF font
+     cannot encode), yinji_untrusted.js (drops active content from an inserted PDF)
+   - Extension: pdfstamp_background.js, handle_db.js, options page files (options.css, pdfstamp.js, i18n.js,
+     status.js, signatures.js, signature_storage.js), _locales/*
 
 5. qpdf (content/web/qpdf.wasm, qpdf.js)
    qpdf 12.4.3 (Apache License 2.0), compiled to WebAssembly with Emscripten 7.0.4 from the unmodified,
