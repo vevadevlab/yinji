@@ -6,7 +6,7 @@
 
 <p align="center"><a href="README.md">繁體中文</a> · English · <a href="https://yinji.veva.dev/">Website</a> · <a href="https://yinji.veva.dev/privacy">Privacy Policy</a></p>
 
-Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as Chrome, Edge and Helium. Open a PDF in the browser, put your company seal or signature on it, and save it straight back to the original file. When the file is going to someone else, the lock button, "Save encrypted", gives you an AES-256 encrypted copy that can be printed but not copied or edited. If someone sends you a phone photo of a paper document, Yinji straightens it into an A4 PDF page you can print or stamp. No printing, stamping and scanning, and no uploading the file to a website. Free and open source (Apache-2.0).
+Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as Chrome, Edge and Helium. Open a PDF in the browser, put your company seal or signature on it, and save it straight back to the original file. When the file is going to someone else, the lock button, "Save encrypted", gives you an AES-256 encrypted copy that can be printed but not copied or edited. If someone sends you a phone photo of a paper document, Yinji straightens it into an A4 PDF page you can print or stamp. Deleting or reordering pages, covering personal data with a mosaic and making a large file smaller happen in the same viewer. No printing, stamping and scanning, and no uploading the file to a website. Free and open source (Apache-2.0).
 
 > ### 💛 Support Yinji
 >
@@ -20,7 +20,6 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 
 | 1. Stamp | 2. Save encrypted | 3. Recipients can view and print |
 |---|---|---|
-| ![A fictitious quotation with a sample company seal and a signature, under the grouped toolbar](assets/store/screenshot-en-1.png) | ![The open-password dialog shown when "ask every time" is selected](assets/store/screenshot-en-4.png) | ![Document Properties of the encrypted file: encrypted, only printing allowed](assets/store/screenshot-en-5.png) |
 | Open a PDF in your browser, pick a seal or signature from the signature panel, then drag it into place and resize it. | Choose the lock button, "Save encrypted". The stamp is flattened into the page and becomes part of its content, and the file is saved with AES-256 encryption and `-Yinji` added to its name. | The new file can be printed, while PDF readers block copying and editing. "Document Properties" shows the encryption and each permission. |
 
 ## Photos and inserted pages
@@ -30,9 +29,16 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 | ![The photo panel: a phone photo of a fictitious document with its detected corners on the left, the straightened A4 page on the right](assets/store/screenshot-en-2.png) | ![A document after inserting a photo page, with both pages in the sidebar](assets/store/screenshot-en-3.png) |
 | A phone photo of a document: find the four corners, straighten, remove shadows, get one A4 page. | With a PDF open, a photo or another PDF is inserted after the current page. |
 
+## Mosaic and page organizing
+
+| Mosaic | Organize pages |
+|---|---|
+| ![A fictitious quotation with the customer name and amounts boxed and covered by a gray mosaic, under the mosaic toolbar](assets/store/screenshot-en-4.png) | ![The "Manage pages" pane with pages 2 and 3 selected and the "Manage" menu open](assets/store/screenshot-en-5.png) |
+| Box what you want to hide and save a new file in which every page is an image; the original is left unchanged. | Drag thumbnails to reorder; select pages to delete, copy, cut, paste or export them. |
+
 ## Why Yinji
 
-**Your files stay on your computer.** Photo conversion, stamping, flattening and encryption all run locally, and your PDFs and photos are never uploaded. No account, no telemetry, no ads; the extension connects to no server of ours or of any third party, and a PDF on the web is downloaded only from the site that hosts it. A contract or a quotation does not have to go to an online tool just to get a stamp on it.
+**Your files stay on your computer.** Photo conversion, page organizing, mosaic, size reduction, stamping, flattening and encryption all run locally, and your PDFs and photos are never uploaded. No account, no telemetry, no ads; the extension connects to no server of ours or of any third party, and a PDF on the web is downloaded only from the site that hosts it. A contract or a quotation does not have to go to an online tool just to get a stamp on it.
 
 **Stamps are flattened into the page when you save encrypted.** With "Save encrypted", the stamp is flattened into the page and becomes part of the page content, no longer an object that can be moved or deleted. A normal save back to the original (⌘S / Ctrl+S) does not flatten; the stamp stays an annotation object in the PDF.
 
@@ -63,6 +69,9 @@ Yinji (印記, "seal mark") is an extension for Chromium-based browsers such as 
 - **Owner password (optional)**: used to lift the restrictions later. If you leave it empty, a random one is used each time and not kept.
 - **Web and local PDFs**: both open in the same viewer.
 - **Insert pages / Open**: the viewer toolbar button reads "Insert pages" when a document is open and "Open" when nothing is open, and accepts both photos and PDFs. A JPG, PNG or WebP photo becomes one PDF page (a new PDF, or inserted after the current page). A PDF is inserted in full after the current page (or simply opened); encrypted or unreadable PDFs are not inserted. For photos, the paper corners are detected automatically (drag them if wrong), you can rotate by 90°, "Remove shadows" is on by default (check colors and faint content), and the page is A4.
+- **Organize pages**: drag thumbnails in the "Manage pages" sidebar to reorder; select pages to delete, copy, cut and paste them, or export the selected pages (downloaded as another PDF, without attachments). Saving a local PDF writes back to the original; saving a web PDF after changing pages downloads a copy.
+- **Mosaic**: Hide ID numbers, phone numbers or account numbers before you share a PDF. It is not just a cover: the boxed content is not kept in the new file, and the mosaic pattern is not made from it. Box what to hide and save a new file. Every page of the document is redrawn as an image, and the new file carries none of the original text, fonts, annotations, forms, attachments, bookmarks or document properties. It is reopened and checked before writing; if the check fails, nothing is written. The original is not overwritten.
+- **Reduce file size** (Tools menu): qpdf recompresses images as JPEG (quality 75, same resolution, text stays selectable), shows the size before and after and saves a new file. Nothing is written if it is not smaller.
 - **Three interface languages**: Traditional Chinese, English and Japanese, following your browser's interface language.
 - **Light and dark**: the options page is always light; the viewer follows the system by default and can be fixed to light or dark in the options.
 
@@ -76,7 +85,14 @@ Yinji is clear about what it does and does not do:
 - Without an owner password, the restrictions on that encrypted file can never be lifted later; keep your unencrypted stamped original.
 - One file at a time; a photo becomes one page. Automatic corner detection is not always right (drag the corners; it often misses paper on a white desk or overlapping sheets) and there is no text recognition (OCR). Convert iPhone HEIC photos to JPG first. Pages cannot be inserted into an encrypted PDF, nor can an encrypted PDF be inserted; inserting pages into a digitally signed PDF invalidates the signature (you are asked first).
 - An inserted PDF keeps all its pages, but its attachments and embedded scripts are not carried over.
+- After adding a mosaic, no text in the whole document can be selected or searched, and the file usually gets larger. Anything you have not boxed stays visible, so check every page. The notice that boxed text also appears elsewhere only compares extractable text: it misses scans, text inside images, different spellings, and boxed text shorter than 2 CJK characters or 3 letters or digits.
+- Encrypted PDFs cannot take a mosaic or be reduced in size. If you also want encryption, add the mosaic or reduce the size first, then open the new file and use "Save encrypted". No mosaic file is written for content that cannot be redrawn as shown, such as pure XFA forms or password fields.
+- Deleting or exporting only some pages removes all accessibility tags. Document properties, attachments (not in an exported file), form field values and some bookmark titles remain, and a font shared with a removed page still contains the characters that page used. Use Mosaic to hide personal data.
+- After changing pages, XMP metadata is not kept. Right after deleting or cutting pages you can press "Undo" in the notice bar (selecting another page ends that chance). Reordering and pasting cannot be undone, and Ctrl+Z / ⌘Z does not apply to page actions. To discard changes, close the tab without saving.
+- Size reduction is lossy and does not work on every file: 1-bit black-and-white scans and images in ICC and similar color spaces are not recompressed, text-only files usually cannot shrink, and there is no quality setting.
+- Changing pages, adding a mosaic or reducing size invalidates a digital signature; you are told before the file is written. Exporting selected pages gives no separate warning; a signature in the exported file is not valid either.
 - "Document Properties" only shows whether a digital signature is present; it does not check validity. A Yinji stamp is an image or handwriting, not a digital signature.
+- If a page's content stream cannot be parsed, the PDF cannot be written after deleting pages or exporting only some of them.
 
 ## Install
 
@@ -104,7 +120,7 @@ Open a local PDF → add a stamp → move and resize it → ⌘S / Ctrl+S (or th
 - If you allow the extension in incognito windows, they see the same list, and a signature saved there is kept.
 - To confirm the encryption worked, open the output file and choose "Document Properties" from the Tools menu.
 - The browser does not tell an extension where a local file lives. The first time you save back a PDF from a given folder, the save dialog opens in your default save folder (the desktop if none is set) and you pick the original's folder yourself. After writing, Yinji re-reads the original to confirm it changed; if it did not, you are told and the tab still counts as unsaved. Once a save-back is confirmed, ⌘S for other PDFs in that folder opens the dialog there.
-- The browser empties the file at the moment you confirm replacing it. If something fails afterwards, Yinji writes the previous content back. Keep the tab open until saving finishes.
+- The browser empties the file at the moment you confirm replacing it. "Save encrypted" writes the previous content back right away and replaces it with the encrypted version only after comparison and encryption finish; ⌘S / Ctrl+S writes it back if saving fails. Keep the tab open until saving finishes.
 - Options page (right-click the extension icon): default save folder, open-password mode, owner password, and PDF viewer preferences.
 
 ## Privacy and permissions
@@ -127,7 +143,7 @@ Paper documents: click the Yinji toolbar icon (under the puzzle-piece menu if it
 
 ## How encrypted save works
 
-(If set to ask every time, the open password is asked first) → save dialog (file name `<original>-Yinji.pdf`) → PDF.js produces the document → qpdf flattens the stamps and applies AES-256 (R6) encryption, allowing only printing and accessibility reading → read-back verification (R6 / AESv3, permission bits, page count, opens with the open password or an empty password and not by way of the owner password; with an open password set, also that it does not open without one) → written only if everything passes. All of it runs locally.
+(If set to ask every time, the open password is asked first) → save dialog (file name `<original>-Yinji.pdf`) → PDF.js produces the document as shown (current page order, stamps and form values) → qpdf rewrites it as is and it is compared with the screen page by page (page count, size, text, annotations, rendering); a mismatch stops here → qpdf flattens the stamps and applies AES-256 (R6) encryption, allowing only printing and accessibility reading → read-back verification (R6 / AESv3, permission bits, page count, opens with the open password or an empty password and not by way of the owner password; with an open password set, also that it does not open without one) → written only if everything passes. All of it runs locally.
 
 - Passwords are NFKC-normalized. The open password may not equal the owner password, because that would void the restrictions.
 - The password dialog always comes before the save dialog, so the original is never left emptied while a dialog is waiting.

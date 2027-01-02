@@ -14,6 +14,8 @@ import functools
 import http.server
 import io
 import json
+import math
+import random
 import shutil
 import signal
 import subprocess
@@ -877,7 +879,9 @@ def encrypt_click(page, answer=None):
 
 
 # 真的 FileSystemFileHandle（OPFS）：和系統存檔視窗一樣，選到既有檔案時在回傳 handle 之前就清空。
-# __fail："write"／"close" 失敗一次；"always" 連寫回都失敗。
+# __fail："write"／"close" 讓新內容失敗一次；"always" 新內容失敗後連寫回都失敗；
+# "writeback" 讓寫回原內容失敗一次；"writeback-all" 寫回一直失敗。__others：寫新內容的次數。
+# __hold 只卡住新內容的寫入（加密另存選到原檔時會先寫回原內容）。
 OPFS_PICKER = """() => {
   window.__alerts = [];
   window.__done = false;
@@ -886,12 +890,17 @@ OPFS_PICKER = """() => {
   window.__picks = 0;
   window.alert = text => window.__alerts.push(text);
   const fail = at => {
-    if (window.__fail !== at && window.__fail !== "always") return false;
-    if (window.__fail === at) window.__fail = "";
+    if (window.__fail !== at) return false;
+    window.__fail = "";
     return true;
   };
   window.showSaveFilePicker = async options => {
     window.__picks++;
+    window.__others = 0;
+    let broken = false;
+    const doc = PDFViewerApplication.pdfDocument;
+    const original = new Uint8Array(doc._pdfStampDisk ?? await doc.getData()); // 寫回時會寫的那一份
+    const isOriginal = data => data.length === original.length && data.every((byte, i) => byte === original[i]);
     const dir = await navigator.storage.getDirectory();
     const real = await dir.getFileHandle(window.__pick || options.suggestedName, { create: true });
     await (await real.createWritable()).close();
@@ -900,16 +909,24 @@ OPFS_PICKER = """() => {
     const drop = real.remove.bind(real);
     return Object.assign(real, {
       createWritable: async () => {
-        if (window.__hold) { window.__held = true; await window.__hold; }  // 讓測試在加密途中改章
         const writable = await create();
         const write = writable.write.bind(writable);
         const close = writable.close.bind(writable);
+        let back = false;
         writable.write = async data => {
-          if (fail("write")) throw new DOMException("disk full", "QuotaExceededError");
+          back = isOriginal(data);
+          if (!back) {
+            window.__others++;
+            if (window.__hold) { window.__held = true; await window.__hold; }  // 讓測試在加密途中改章
+            broken = window.__fail === "always";
+          }
+          if (broken || (back ? window.__fail === "writeback-all" || fail("writeback") : fail("write"))) {
+            throw new DOMException("disk full", "QuotaExceededError");
+          }
           await write(data);
         };
         writable.close = async () => {
-          if (fail("close")) { await writable.abort(); throw new DOMException("disk full", "QuotaExceededError"); }
+          if (!back && fail("close")) { await writable.abort(); throw new DOMException("disk full", "QuotaExceededError"); }
           await close();
           let text = "";
           for (const byte of new Uint8Array(await (await real.getFile()).arrayBuffer())) text += String.fromCharCode(byte);
@@ -1030,6 +1047,44 @@ def overwrite_tests(context, pdf, seal, work):
               data == expected and len(alerts) == 1 and name in alerts[0] and "寫回" in alerts[0] and "沒有產生檔案" not in alerts[0],
               f"{alerts} 內容={None if data is None else len(data)}/{len(expected)}")
 
+    # 選到原檔名：先寫回原內容，之後的比對、加密期間原檔是完整的。卡在比對前的讀設定看磁碟內容。
+    page = prepare(pdf)
+    page.evaluate("""name => { window.__pick = name; window.__done = false; window.__gated = false;
+        const get = chrome.storage.local.get.bind(chrome.storage.local);
+        const gate = new Promise(release => { window.__open = release; });
+        chrome.storage.local.get = async keys => { window.__gated = true; await gate; return get(keys); }; }""", pdf.name)
+    page.click("#pdfstampEncrypt")
+    page.wait_for_function("() => window.__gated", timeout=60000)
+    during_processing = read_opfs(page, pdf.name)
+    check("選到原檔後、比對期間：原檔內容完整", during_processing == original,
+          f"內容={None if during_processing is None else len(during_processing)}/{len(original)}")
+    page.evaluate("() => window.__open()")
+    page.wait_for_function("() => PDFViewerApplication._saveInProgress === false && window.__done", timeout=60000)
+    page.close()
+
+    # 寫回本身失敗：不往下做，走既有錯誤處理（再寫回一次並告知）。
+    for label, fail in (("寫回失敗、再寫回成功", "writeback"), ("寫回一直失敗", "writeback-all")):
+        page = prepare(pdf)
+        data, alerts = click(page, pdf, fail=fail)
+        others = page.evaluate("window.__others")
+        told = len(alerts) == 1 and pdf.name in alerts[0] and "E7 RestoreFailed" in alerts[0]
+        ok = data == original and "已把原本的內容寫回去" in alerts[0] if fail == "writeback" else \
+            data == b"" and "寫不回去" in alerts[0] and page.evaluate(HAS_PROMPT)
+        check(f"選到原檔後{label}：不寫加密版、告知使用者", told and ok and others == 0,
+              f"{alerts} 內容={None if data is None else len(data)} 新內容寫入={others}")
+        page.close()
+
+    # 畫面比對不通過：原檔完好，沒有寫過新內容。
+    broken_pdf = work / "覆寫壞xref.pdf"
+    make_split_pdf(broken_pdf, b"")
+    broken_bytes = broken_pdf.read_bytes()
+    page = prepare(broken_pdf, stamp_it=False)
+    result = click(page, broken_pdf)
+    restored("比對不通過", result, broken_pdf.name, broken_bytes)
+    check("比對不通過：錯誤代碼 E5，沒有寫入加密版",
+          "E5 mismatch:content" in "".join(result[1]) and page.evaluate("window.__others") == 0, str(result[1]))
+    page.close()
+
     page = prepare(pdf)
     restored("寫入失敗", click(page, pdf, fail="write"), pdf.name, original)
     restored("關閉寫入串流失敗", click(page, pdf, fail="close"), pdf.name, original)
@@ -1037,9 +1092,10 @@ def overwrite_tests(context, pdf, seal, work):
     restored("qpdf 失敗", click(page, pdf), pdf.name, original)
     page.evaluate(FIX_SAVE)
     data, alerts = click(page, pdf, fail="always")
-    check("選到原檔後連寫回都失敗：不刪檔、如實告知可能是空的、標成未存",
-          data == b"" and not page.evaluate("window.__removed") and len(alerts) == 1
-          and pdf.name in alerts[0] and "寫不回去" in alerts[0] and page.evaluate(HAS_PROMPT), f"{alerts} 內容={data!r}"[:300])
+    check("選到原檔後新內容寫入失敗、之後也寫不回去：一開始寫回的原內容仍在，照實告知，章仍算未存",
+          data == original and not page.evaluate("window.__removed") and len(alerts) == 1
+          and pdf.name in alerts[0] and "已把原本的內容寫回去" in alerts[0] and page.evaluate(HAS_PROMPT),
+          f"{alerts} 內容={None if data is None else len(data)}")
 
     # ⌘S 一般存檔選到原檔後失敗：同樣寫回原內容，章仍算未存。
     meta_s = lambda: page.keyboard.press(f"{MOD}+s")
@@ -1081,6 +1137,9 @@ def overwrite_tests(context, pdf, seal, work):
                   " window.__hold = new Promise(release => { window.__release = release; }); }", [pdf.name])
     page.click("#pdfstampEncrypt")
     page.wait_for_function("() => window.__held", timeout=60000)
+    check("加密處理中：對話框擋住操作", page.evaluate("document.querySelector('#pdfstampBusy')?.matches(':modal') === true"))
+    # 瀏覽器仍可能強制關掉對話框（例如連按兩次 Esc）：關掉後改章，確認這條路仍算未存。
+    page.evaluate("document.querySelector('#pdfstampBusy').close()")
     seal_box = box(page)
     drag(page, (seal_box["x"] + seal_box["width"] / 2, seal_box["y"] + seal_box["height"] / 2), 80, 60)
     page.evaluate("() => { window.__release(); window.__hold = null; }")
@@ -1112,7 +1171,7 @@ def overwrite_tests(context, pdf, seal, work):
     during("⌘S 之後成功", "", (False, False), saved_first=True)
     during("⌘S 之後寫入失敗、寫回成功", "write", (False, False), saved_first=True)
     during("章未存、寫入失敗、寫回成功", "write", (True, True))
-    during("⌘S 之後寫回也失敗", "always", (True, True), saved_first=True)
+    during("⌘S 之後寫回也失敗", "always", (False, False), saved_first=True)  # 磁碟上仍是一開始寫回的那一版
 
     pdf.write_bytes(original)  # 前面的情境把磁碟上的原檔換掉了
     password_dialog_tests(context, pdf, seal, work, prepare, restored, click)
@@ -1288,7 +1347,11 @@ def encrypt_tests(pw, work):
     page = encrypted_page(context, pdf, seal)
     check("工具列有「加密另存」按鈕", page.is_visible("#pdfstampEncrypt")
           and page.get_attribute("#pdfstampEncrypt", "title") == "加密另存")
+    page.evaluate("""() => { window.__busy = false; new MutationObserver(() => {
+        if (document.querySelector('#pdfstampBusy[open]')) window.__busy = true;
+    }).observe(document.body, { childList: true, subtree: true, attributes: true }); }""")
     call, data = encrypt_click(page)
+    check("加密另存：處理期間顯示「處理中」", page.evaluate("window.__busy"))
     check("按鈕立即開存檔視窗且保有使用者手勢", call is not None and call["active"], str(call))
     check("建議檔名＝原檔名＋-Yinji＋.pdf", call and call["name"] == "加密 測試-Yinji.pdf", str(call))
     check("按一下→選位置→完成，沒有其他對話框", data is not None and page.locator("dialog[open]").count() == 0)
@@ -1383,7 +1446,7 @@ def encrypt_tests(pw, work):
         """() => { window.__RealWorker = window.Worker;
           window.Worker = class extends window.__RealWorker {
             postMessage(message, transfer) {
-              message.args = message.args.map(a => a === "--print=full" ? "--print=none" : a);
+              if (message.args) message.args = message.args.map(a => a === "--print=full" ? "--print=none" : a);  // pdf.js 自己的 Worker 沒有 args
               super.postMessage(message, transfer);
             }
           }; }"""
@@ -1538,7 +1601,7 @@ def encrypt_tests(pw, work):
         """pw => { window.__RealWorker = window.Worker;
           window.Worker = class extends window.__RealWorker {
             postMessage(message, transfer) {
-              if (message.args.includes("--show-npages")) message.args.push(`--password=${pw}`);
+              if (message.args?.includes("--show-npages")) message.args.push(`--password=${pw}`);
               super.postMessage(message, transfer);
             }
           }; }""", FIXED_PW_NFKC)
@@ -2065,7 +2128,7 @@ def zoom_text_tests(viewer, label):
     viewer.wait_for_function("() => [...document.getElementById('scaleSelect').options].every(o => o.textContent.trim())")
     original = viewer.viewport_size or {"width": 1280, "height": 720}
     cut, over = {}, {}
-    for width in (1280, 1100, 1081, 1080, 1001, 1000, 961, 960, 901, 900, 800, 751, 750, 700, 691, 690, 640, 600, 561, 560, 500):
+    for width in (1280, 1200, 1199, 1100, 1081, 1080, 1001, 1000, 961, 960, 901, 900, 800, 751, 750, 700, 691, 690, 640, 600, 561, 560, 500):
         viewer.set_viewport_size({"width": width, "height": 800})
         viewer.wait_for_timeout(250)
         menu = not viewer.is_visible("#scaleSelect")
@@ -2418,7 +2481,9 @@ FUNCTIONS = {
     "簽章": ["editorSignatureButton"], "螢光": ["editorHighlightButton"], "文字": ["editorFreeTextButton"],
     "手繪": ["editorInkButton"], "圖片": ["editorStampButton"], "插入頁面": ["pdfstampPhoto"],
     "列印": ["printButton", "secondaryPrint"], "儲存": ["downloadButton", "secondaryDownload"],
-    "加密另存": ["pdfstampEncrypt", "pdfstampSecondaryEncrypt"], "更多": ["secondaryToolbarToggleButton"],
+    "加密另存": ["pdfstampEncrypt", "pdfstampSecondaryEncrypt"],
+    "打馬賽克": ["pdfstampRedact", "pdfstampSecondaryRedact"],
+    "縮小檔案": ["pdfstampSecondaryShrink"], "更多": ["secondaryToolbarToggleButton"],
 }
 
 
@@ -2495,7 +2560,7 @@ def ui_tests(context, work, seal):
     page.click("#viewFindButton")
 
     every = sorted({i for ids in FUNCTIONS.values() for i in ids})
-    for width in (1280, 1000, 750, 600, 500):
+    for width in (1280, 1200, 1199, 1000, 750, 600, 500):
         page.set_viewport_size({"width": width, "height": 900})
         page.wait_for_timeout(600)
         direct = set(page.evaluate(REACHABLE, every))
@@ -4600,6 +4665,308 @@ def photo_limit_tests(context, work):
     page.close()
 
 
+# ---- 整理頁面（pdf.js 內建的頁面管理） ----
+
+def make_numbered_pdf(path, pages=5, signed=False, attach=False):
+    with pymupdf.open() as document:
+        for number in range(1, pages + 1):
+            document.new_page().insert_text((72, 100), f"PAGE{number}", fontsize=30)
+        if attach:
+            document.embfile_add("secret.txt", b"ATTACH-SECRET")
+        if signed:
+            widget = pymupdf.Widget()
+            widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+            widget.field_name = "sig"
+            widget.rect = pymupdf.Rect(72, 150, 300, 180)
+            field = document[0].add_widget(widget).xref
+            document.xref_set_key(field, "FT", "/Sig")
+            value = document.get_new_xref()
+            document.update_object(value, "<</Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached"
+                                   " /ByteRange [0 10 20 10] /Contents <3000>>>")
+            document.xref_set_key(field, "V", f"{value} 0 R")
+            document.xref_set_key(document.pdf_catalog(), "AcroForm/SigFlags", "3")
+        document.save(path)
+
+
+def page_order(data):
+    """[(頁面文字裡的編號, 章數)]；加密壓平後章變成圖片，一併算進章數。插入的照片頁沒有文字，記為 "圖"。"""
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        return [(next((w for w in page.get_text().split() if w.startswith("PAGE")), "圖"),
+                 sum(a.type[1] == "Stamp" for a in page.annots()) or (len(page.get_images()) if "PAGE" in page.get_text() else 0))
+                for page in document]
+
+
+def show_thumbnails(page):
+    page.evaluate("PDFViewerApplication.viewsManager.switchView(1, true)")
+    page.wait_for_selector("#thumbnailsView .thumbnail input", state="visible", timeout=LOAD_WAIT_MS)
+    page.wait_for_timeout(500)
+
+
+def select_pages(page, *numbers):
+    show_thumbnails(page)
+    for number in numbers:
+        page.locator(f'#thumbnailsView .thumbnail[page-number="{number}"] input').check()
+
+
+def manage_pages(page, action, count=None):
+    page.click("#viewsManagerStatusActionButton")
+    page.click(f"#viewsManagerStatusAction{action}")
+    if count:
+        wait_pages(page, count)
+
+
+def wait_pages(page, count):
+    page.wait_for_function("n => PDFViewerApplication.pdfDocument.pagesMapper.pagesNumber === n", arg=count, timeout=LOAD_WAIT_MS)
+    page.wait_for_timeout(800)
+
+
+def pages_tests(pw, work):
+    SHOTS.mkdir(exist_ok=True)
+    folder = work / "整理頁面"
+    folder.mkdir()
+    seal = folder / "假章.png"
+    make_seal(seal)
+    context = launch(pw, str(work / "profile-pages"))
+    allow_file_access(context)
+
+    def open_new(name, **options):
+        (folder / name).mkdir()
+        pdf = folder / name / "文件.pdf"
+        make_numbered_pdf(pdf, **options)
+        return pdf, open_pdf(context, pdf)
+
+    def stamp(page, number):
+        page.evaluate("n => PDFViewerApplication.page = n", number)
+        page.wait_for_timeout(800)
+        add_signature(page, seal)
+
+    def store(pdf, page):
+        save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+        return page_order(pdf.read_bytes())
+
+    pdf, page = open_new("刪除")
+    stamp(page, 3)
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 4)
+    check("整理頁面：刪頁後標題「*」與離開提示", page.title().startswith("*") and page.evaluate(HAS_PROMPT), page.title())
+    count = downloads(page)
+    order = store(pdf, page)
+    check("整理頁面：刪頁後儲存寫回原檔（不是下載），章仍在原本那一頁",
+          order == [("PAGE2", 0), ("PAGE3", 1), ("PAGE4", 0), ("PAGE5", 0)] and downloads(page) == count, str(order))
+    page.wait_for_function("() => !document.title.startsWith('*')", timeout=15000)
+    check("整理頁面：存回後不再算未存", not page.evaluate(HAS_PROMPT), page.title())
+    check("整理頁面：再存一次內容相同", store(pdf, page) == order)
+    page.screenshot(path=SHOTS / "pages-1-刪除.png")
+    page.close()
+
+    pdf, page = open_new("刪掉蓋章頁")
+    stamp(page, 2)
+    select_pages(page, 2)
+    manage_pages(page, "Delete", 4)
+    order = store(pdf, page)
+    check("整理頁面：刪掉蓋章的頁，章跟著刪、不落到別頁",
+          order == [("PAGE1", 0), ("PAGE3", 0), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+    page.close()
+
+    for mode, label in ((0, "直向捲動"), (3, "單頁捲動")):
+        pdf, page = open_new(f"還原{mode}")
+        page.evaluate("mode => PDFViewerApplication.pdfViewer.scrollMode = mode", mode)
+        stamp(page, 2)
+        select_pages(page, 2)
+        manage_pages(page, "Delete", 4)
+        page.click("#viewsManagerStatusUndoButton")
+        wait_pages(page, 5)
+        order = store(pdf, page)
+        check(f"整理頁面：刪除後還原（{label}），章回到原頁",
+              order == [("PAGE1", 0), ("PAGE2", 1), ("PAGE3", 0), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+        page.close()
+
+    pdf, page = open_new("拖曳")
+    stamp(page, 1)
+    show_thumbnails(page)
+    first, third = (page.locator(f'#thumbnailsView .thumbnail[page-number="{n}"] .thumbnailImageContainer').bounding_box()
+                    for n in (1, 3))
+    drag(page, (first["x"] + first["width"] / 2, first["y"] + first["height"] / 2), 0,
+         third["y"] + third["height"] * 0.75 - first["y"] - first["height"] / 2)
+    page.wait_for_timeout(800)
+    order = store(pdf, page)
+    check("整理頁面：拖曳重排後章跟著頁走",
+          order == [("PAGE2", 0), ("PAGE3", 0), ("PAGE1", 1), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+    expire_activation(page)
+    page.evaluate("window.__pick = '重排-加密.pdf'")
+    call, locked = encrypt_click(page)
+    order = page_order(locked) if locked else None
+    check("整理頁面：重排後加密另存，頁序與章正確",
+          order == [("PAGE2", 0), ("PAGE3", 0), ("PAGE1", 1), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+    page.close()
+
+    pdf, page = open_new("刪頁後加密")
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 4)
+    stamp(page, 2)
+    expire_activation(page)
+    page.evaluate("window.__pick = '刪頁-加密.pdf'")
+    call, locked = encrypt_click(page)
+    order = page_order(locked) if locked else None
+    check("整理頁面：刪頁後加密另存不含被刪的頁，章在對的頁",
+          order == [("PAGE2", 0), ("PAGE3", 1), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+    page.close()
+
+    for action, expected in (("Copy", [("PAGE1", 0), ("PAGE2", 1), ("PAGE3", 0), ("PAGE4", 0), ("PAGE5", 0), ("PAGE2", 1)]),
+                             ("Cut", [("PAGE1", 0), ("PAGE3", 0), ("PAGE4", 0), ("PAGE5", 0), ("PAGE2", 1)])):
+        pdf, page = open_new(action)
+        stamp(page, 2)
+        select_pages(page, 2)
+        manage_pages(page, action)
+        page.wait_for_timeout(800)
+        page.locator("#thumbnailsView .thumbnailPasteButton").last.click()
+        wait_pages(page, len(expected))
+        order = store(pdf, page)
+        check(f"整理頁面：{'複製' if action == 'Copy' else '剪下'}貼上後章跟著頁走", order == expected, str(order))
+        page.close()
+
+    pdf, page = open_new("插入")
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 4)
+    stamp(page, 2)
+    choose_photo(page, TEMPLATE_PHOTO)
+    page.click("#scan-add")
+    page.wait_for_function("() => PDFViewerApplication.pdfDocument?.numPages === 5", timeout=60000)
+    page.wait_for_timeout(1500)
+    order = store(pdf, page)
+    check("整理頁面：改頁後插入頁面，被刪的頁不回來、章不跑位",
+          order == [("PAGE2", 0), ("PAGE3", 1), ("圖", 0), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+    page.close()
+
+    pdf, page = open_new("匯出", attach=True)
+    before = pdf.read_bytes()
+    stamp(page, 2)
+    select_pages(page, 2, 3)
+    page.evaluate("""() => { PDFViewerApplication.downloadManager.download = (data, url, name) => {
+        let text = ""; for (const byte of data) text += String.fromCharCode(byte); window.__out = btoa(text); }; }""")
+    manage_pages(page, "Export")
+    page.wait_for_function("() => window.__out", timeout=LOAD_WAIT_MS)
+    out = base64.b64decode(page.evaluate("window.__out"))
+    with pymupdf.open(stream=out, filetype="pdf") as document:
+        attached = document.embfile_names()
+    check("整理頁面：匯出選取頁只有那兩頁與章、不帶附件、原檔沒動",
+          page_order(out) == [("PAGE2", 1), ("PAGE3", 0)] and not attached and b"ATTACH-SECRET" not in out
+          and pdf.read_bytes() == before, f"{page_order(out)} {attached}")
+    page.close()
+
+    pdf, page = open_new("簽章", signed=True)
+    before = pdf.read_bytes()
+    select_pages(page, 5)
+    manage_pages(page, "Delete", 4)
+    page.evaluate("() => { window.__asked = []; window.confirm = text => { window.__asked.push(text); return false; }; }")
+    page.evaluate("window.__calls = []")
+    expire_activation(page)
+    page.keyboard.press(f"{MOD}+s")
+    page.wait_for_function("() => window.__asked.length", timeout=LOAD_WAIT_MS)
+    page.wait_for_timeout(1000)
+    asked = page.evaluate("window.__asked")
+    check("整理頁面：簽章文件改頁後儲存先問，取消就不寫檔",
+          "簽章" in asked[0] and page.evaluate("window.__calls.length") == 0 and pdf.read_bytes() == before, str(asked))
+    page.evaluate("() => { window.confirm = () => true; }")
+    order = store(pdf, page)
+    check("整理頁面：確定後照常儲存", [name for name, _ in order] == ["PAGE1", "PAGE2", "PAGE3", "PAGE4"], str(order))
+    page.close()
+
+    # 已存的章重開後刪掉，再刪頁：章不回來。
+    pdf, page = open_new("刪已存的章")
+    stamp(page, 2)
+    store(pdf, page)
+    page.close()
+    page = open_pdf(context, pdf)
+    editor_mode(page, 13)
+    page.evaluate("PDFViewerApplication.page = 2")
+    page.wait_for_selector(".stampEditor")
+    page.locator(".stampEditor").click()
+    page.keyboard.press("Delete")
+    page.wait_for_timeout(500)
+    editor_mode(page, 0)
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 4)
+    order = store(pdf, page)
+    check("整理頁面：刪掉已存的章再刪頁，章不回來",
+          order == [("PAGE2", 0), ("PAGE3", 0), ("PAGE4", 0), ("PAGE5", 0)], str(order))
+    page.close()
+
+    # 有開啟密碼的文件改頁後存回：仍是加密的（同一組密碼）。
+    (folder / "密碼").mkdir()
+    pdf = folder / "密碼" / "文件.pdf"
+    make_numbered_pdf(pdf)
+    with pymupdf.open(pdf) as document:
+        data = document.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="1234", owner_pw="owner")
+    pdf.write_bytes(data)
+    page = context.new_page()
+    bind_disk(page, pdf.parent)
+    page.goto(pdf.as_uri())
+    page.fill("#passwordDialog[open] #password", "1234")
+    page.click("#passwordSubmit")
+    page.wait_for_selector(".textLayer span")
+    page.evaluate(FAKE_PICKER)
+    select_pages(page, 5)
+    manage_pages(page, "Delete", 4)
+    save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+    with pymupdf.open(pdf) as document:
+        locked = bool(document.needs_pass) and bool(document.authenticate("1234"))
+        order = [p.get_text().split()[0] for p in document]
+    check("整理頁面：加密文件改頁後存回仍是加密、四頁",
+          locked and order == ["PAGE1", "PAGE2", "PAGE3", "PAGE4"] and pdf.read_bytes() != data, f"{locked} {order}")
+    page.close()
+
+    # 表單值與中文註記：複製頁後另存，別的閱讀器仍看得到字。
+    (folder / "中文").mkdir()
+    pdf = folder / "中文" / "表單.pdf"
+    make_cjk_pdf(pdf)
+    page = open_pdf(context, pdf)
+    page.evaluate("PDFViewerApplication.pdfViewer.currentScale = 1")
+    page.wait_for_selector('#viewer .annotationLayer input[name="single"]')
+    page.fill('#viewer .annotationLayer input[name="single"]', CJK_FIELDS["single"][2])
+    editor_mode(page, 3)
+    cjk_note(page, 0, CJK_NOTES[0], 480, 300, 16)
+    editor_mode(page, 0)
+    select_pages(page, 1)
+    manage_pages(page, "Copy")
+    page.wait_for_timeout(800)
+    page.locator("#thumbnailsView .thumbnailPasteButton").last.click()
+    wait_pages(page, 3)
+    save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+    data = pdf.read_bytes()
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        pages = len(document)
+        first = document[0]  # 頁物件要留著，否則取到的註記會失效
+        values = {w.field_name: w.field_value for w in first.widgets()}
+        notes = [(a.info["content"], a.rect) for a in first.annots() if a.type[1] == "FreeText"]
+        field = next(w.rect for w in first.widgets() if w.field_name == "single")
+    texts, note_rects = [text for text, _ in notes], [rect for _, rect in notes]
+    image = cjk_render(data)[0]
+    inks = [cjk_ink(image, rect)[0] for rect in [field, *note_rects]]
+    check("整理頁面：改頁後存檔，中文表單值與註記仍在且看得到字",
+          pages == 3 and values["single"] == CJK_FIELDS["single"][2] and texts == [CJK_NOTES[0]] and min(inks) > 60,
+          f"{pages} {values.get('single')} {texts} {inks}")
+    page.close()
+
+    # 外觀：淺色與深色各留一張縮圖窗格與管理選單的截圖。
+    for theme, name in ((1, "淺色"), (2, "深色")):
+        with viewer_theme(context, theme):
+            pdf, page = open_new(f"外觀{theme}")
+            select_pages(page, 1, 2)
+            page.click("#viewsManagerStatusActionButton")
+            page.wait_for_timeout(500)
+            page.screenshot(path=SHOTS / f"pages-2-{name}-選單.png")
+            page.keyboard.press("Escape")
+            manage_pages(page, "Delete", 3)
+            page.screenshot(path=SHOTS / f"pages-3-{name}-已刪除.png")
+            select_pages(page, 1)
+            manage_pages(page, "Copy")
+            page.wait_for_timeout(800)
+            page.screenshot(path=SHOTS / f"pages-4-{name}-貼上.png")
+            page.close()
+    context.close()
+
+
 def run_groups(pw, work, names):
     for name in names:
         if name == "cold_starts":
@@ -4613,6 +4980,1049 @@ def run_groups(pw, work, names):
             timed(name, language_tests, pw, work, ui)
         else:
             timed(name, GROUP_FUNCTIONS[name], pw, work)
+
+
+# ---- 遮蔽、圖層 ----
+
+SECRET = "王小明 A123456789"
+NOTE_SECRET = "NOTE-SECRET-5566"
+FIELD_SECRET = "FIELD-SECRET-7788"
+SECRETS = [SECRET, "A123456789", "王小明", NOTE_SECRET, FIELD_SECRET]
+HIDDEN_KEEP = "HIDDEN-LAYER-P3"
+
+
+# ---- 改頁後寫出不帶被刪頁的內容 ----
+
+PRUNE_ALT = "刪除頁替代文字"
+PRUNE_LAYER = "刪除頁圖層"
+
+
+def make_prune_pdf(path, form_defaults=False):
+    """第 2 頁（要刪的）與留下的 1、3 頁共用頁面樹上同一張資源表；字型是自訂編碼的子集名稱（內容串流裡只有代碼，沒有明文）。
+    回傳只屬於第 2 頁的字串與串流內容，任何一個出現在寫出檔就是外洩。
+    form_defaults：表單預設資源（DR）就是頁面共用的那張資源表；DR 的字型照常保留，所以不比字型的標記。"""
+    def text(value):
+        return b"<" + ("\ufeff" + value).encode("utf-16-be").hex().upper().encode() + b">"
+
+    def obj(body, data=None):
+        if data is None:
+            return body
+        return body[:-2] + b" /Length %d>>\nstream\n" % len(data) + data + b"\nendstream"
+
+    def form(data, extra=b""):
+        return obj(b"<</Type /XObject /Subtype /Form /BBox [0 0 400 400]" + extra + b">>", data)
+
+    def tiling(data, resources):
+        return obj(b"<</Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10"
+                   b" /Resources " + resources + b">>", data)
+
+    def image(data):
+        return obj(b"<</Type /XObject /Subtype /Image /Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8>>", data)
+
+    def group(data):
+        return form(data, b" /Group <</S /Transparency /CS /DeviceGray>> /Resources <<>>")
+
+    cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange "
+            b"6 beginbfchar <01> <0053> <02> <0045> <03> <0043> <04> <0052> <05> <0045> <06> <0054> endbfchar endcmap end end")
+    shared = b"10 0 R"
+    objects = {
+        1: b"<</Type /Catalog /Pages 2 0 R /StructTreeRoot 70 0 R /Threads [80 0 R] /OCProperties <</OCGs [60 0 R 61 0 R 62 0 R]"
+           b" /D <</OFF [60 0 R 62 0 R] /Order [61 0 R [" + text("保留群組") + b" 60 0 R] [" + text("刪除頁群組") + b" 62 0 R]]"
+           b" /AS [<</Event /View /Category [/View] /OCGs [60 0 R 62 0 R]>>] /RBGroups [[62 0 R]] /Locked [62 0 R]>>>>>>",
+        2: b"<</Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 400 400] /Resources 10 0 R>>",
+        3: b"<</Type /Page /Parent 2 0 R /Contents 20 0 R /B [81 0 R] /PieceInfo 90 0 R /StructParents 0"
+           b" /Annots [23 0 R 25 0 R] /YjCustom 21 0 R /YjForm 33 0 R /Tabs /S /AF [93 0 R] /VP [<</Type /Viewport /BBox [0 0 1 1] /Measure 21 0 R>>]"
+           b" /AA <</O <</S /GoTo /D [21 0 R /Fit]>>>>>>",
+        4: b"<</Type /Page /Parent 2 0 R /Contents 21 0 R /B [82 0 R] /Annots [24 0 R] /StructParents 1>>",
+        5: b"<</Type /Page /Parent 2 0 R /Contents 22 0 R>>",
+        10: b"<</ProcSet [/PDF /Text] /Font <</F1 11 0 R /F2 12 0 R /T3 15 0 R>>"
+            b" /XObject <</FmA 30 0 R /FmN 31 0 R /FmI 32 0 R /FmS 33 0 R /ImK 34 0 R /ImS 35 0 R /FmM 57 0 R>>"
+            b" /Pattern <</PK 40 0 R /PS 41 0 R>> /ExtGState <</GK 50 0 R /GS 52 0 R /GA 54 0 R /GD <</SMask <</S /Alpha /G 56 0 R>>>>>>"
+            b" /Properties <</ocK 60 0 R /ocV 61 0 R /ocS 62 0 R>>>>",
+        11: b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+        12: b"<</Type /Font /Subtype /Type1 /BaseFont /QZXJKV+Helvetica /FirstChar 1 /LastChar 6"
+            b" /Widths [600 600 600 600 600 600] /Encoding <</Type /Encoding /Differences [1 /S /E /C /R /E /T]>> /ToUnicode 13 0 R>>",
+        13: obj(b"<<>>", cmap),
+        15: b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.1 0 0 0.1 0 0] /CharProcs <</a 16 0 R>>"
+            b" /Encoding <</Differences [97 /a]>> /FirstChar 97 /LastChar 97 /Widths [10] /Resources 10 0 R>>",
+        16: obj(b"<<>>", b"10 0 d0 0 0 8 8 re f"),
+        20: obj(b"<<>>", b"BT /F1 24 Tf 20 360 Td (PAGE1) Tj /T3 30 Tf 100 0 Td (aaa) Tj ET /FmA Do q 40 0 0 40 20 200 cm /ImK Do Q"
+                        b" /Pattern cs /PK scn 20 100 80 60 re f q /GK gs 0 g 120 100 60 60 re f Q"
+                        b" /OC /ocK BDC 0 g 200 100 40 40 re f EMC /OC /ocV BDC 0 g 260 100 40 40 re f EMC"
+                        # 軟遮罩：自帶資源表（裡面是影像）、直接寫在資源表裡且沿用外層資源。
+                        b" q /GA gs 0 g 40 20 60 60 re f Q q /GD gs 0 g 140 20 60 60 re f Q"),
+        21: obj(b"<<>>", b"BT /F2 24 Tf 20 360 Td <010203040506> Tj ET /FmS Do q 40 0 0 40 20 200 cm /ImS Do Q"
+                        b" /Pattern cs /PS scn 20 100 80 60 re f q /GS gs 0 g 120 100 60 60 re f Q /OC /ocS BDC 5 5 m 9 9 l S EMC"),
+        22: obj(b"<<>>", b"BT /F1 24 Tf 20 360 Td (PAGE3) Tj ET /FmA Do"),
+        # 第 1 頁上回覆第 2 頁註記的註記、跳到第 2 頁的欄位動作
+        23: b"<</Type /Annot /Subtype /Text /Rect [300 300 320 320] /Contents (reply) /IRT 24 0 R /P 3 0 R>>",
+        24: b"<</Type /Annot /Subtype /FreeText /Rect [20 20 200 60] /DA (/Helv 12 Tf) /Contents " + text("刪除頁註記內容")
+            + b" /P 4 0 R /AP <</N 26 0 R>>>>",
+        25: b"<</Type /Annot /Subtype /Square /Rect [300 200 340 240] /AA <</U <</S /GoTo /D [4 0 R /Fit]>>>>"
+            b" /AP <</N 27 0 R>> /F 4>>",
+        26: form(b"0.9 g 20 20 180 40 re f %deleted-appearance", b" /Resources <<>>"),
+        27: form(b"0 g 300 200 40 40 re f q /FmA Do Q", b" /Resources 10 0 R"),
+        30: form(b"0.5 g 300 40 50 50 re f /FmN Do", b" /Resources 10 0 R"),
+        31: form(b"q 30 0 0 30 250 40 cm /FmI Do Q"),
+        32: form(b"0 g 0 0 1 1 re f %kept-inner", b" /Resources <<>>"),
+        33: form(b"BT /F2 10 Tf 10 10 Td <060504030201> Tj ET"),
+        34: image(bytes(range(0, 160, 10))),
+        35: image(bytes(range(250, 90, -10))),
+        40: tiling(b"0 0 5 5 re f %kept-pattern", shared),
+        41: tiling(b"0 0 7 3 re f %deleted-pattern", b"<<>>"),
+        50: b"<</Type /ExtGState /SMask <</S /Luminosity /G 51 0 R>>>>",
+        51: group(b"0.7 g 0 0 400 400 re f %kept-mask"),
+        52: b"<</Type /ExtGState /SMask <</S /Luminosity /G 53 0 R>>>>",
+        53: group(b"0.3 g 0 0 400 400 re f %deleted-mask"),
+        54: b"<</Type /ExtGState /SMask <</S /Luminosity /G 55 0 R>>>>",
+        55: form(b"q 60 0 0 60 40 20 cm /ImM Do Q", b" /Group <</S /Transparency /CS /DeviceGray>>"
+                 b" /Resources <</XObject <</ImM 58 0 R>>>>"),
+        56: form(b"/FmM Do", b" /Group <</S /Transparency>>"),
+        57: form(b"0 g 140 20 30 60 re f", b" /Resources <<>>"),
+        58: image(bytes(range(40, 200, 10))),
+        60: b"<</Type /OCG /Name " + text("保留隱藏層") + b">>",
+        61: b"<</Type /OCG /Name " + text("保留顯示層") + b">>",
+        62: b"<</Type /OCG /Name " + text(PRUNE_LAYER) + b">>",
+        70: b"<</Type /StructTreeRoot /K 71 0 R /ParentTree <</Nums [0 [72 0 R] 1 [73 0 R]]>>>>",
+        71: b"<</Type /StructElem /S /Sect /P 70 0 R /K [72 0 R 73 0 R]>>",
+        72: b"<</Type /StructElem /S /P /P 71 0 R /Pg 3 0 R /K 0 /Ref [73 0 R]>>",
+        73: b"<</Type /StructElem /S /P /P 71 0 R /Pg 4 0 R /K 0 /ActualText " + text(PRUNE_ALT) + b">>",
+        80: b"<</Type /Thread /F 81 0 R>>",
+        81: b"<</Type /Bead /T 80 0 R /N 82 0 R /V 82 0 R /P 3 0 R /R [0 0 10 10]>>",
+        82: b"<</Type /Bead /T 80 0 R /N 81 0 R /V 81 0 R /P 4 0 R /R [0 0 10 10]>>",
+        90: b"<</Illustrator <</Private 91 0 R>>>>",
+        91: obj(b"<<>>", b"whole-document-private-copy"),
+        93: b"<</Type /Filespec /F (a.txt) /EF <</F 21 0 R>>>>",
+    }
+    if form_defaults:
+        objects[1] = objects[1][:-2] + b" /AcroForm <</Fields [92 0 R] /DR 10 0 R /DA (/F1 12 Tf 0 g)>>>>"
+        objects[3] = objects[3].replace(b"[23 0 R 25 0 R]", b"[23 0 R 25 0 R 92 0 R]")
+        objects[92] = (b"<</Type /Annot /Subtype /Widget /FT /Tx /T (kept) /V (x) /P 3 0 R /F 4 /Rect [20 130 100 150]"
+                       b" /DA (/F1 12 Tf 0 g)>>")
+    write_pdf(path, objects)
+
+    with pymupdf.open(path) as document:
+        streams = {name: document.xref_stream(number) for number, name in (
+            (13, "子集字型對照表"), (21, "頁面內容"), (26, "註記外觀"), (33, "表單"), (35, "圖片"), (41, "圖樣"),
+            (53, "軟遮罩"), (91, "PieceInfo"))}
+    strings = {"子集字型名稱": "QZXJKV", "圖層名稱": PRUNE_LAYER, "圖層群組名稱": "刪除頁群組",
+               "結構樹實際文字": PRUNE_ALT, "註記內容": "刪除頁註記內容"}
+    if form_defaults:
+        del streams["子集字型對照表"], strings["子集字型名稱"]
+    return streams, strings
+
+
+def prune_leftovers(data, streams, strings):
+    """逐一解開輸出檔的每個物件找只屬於被刪頁的串流內容與字串（UTF-16BE 十六進位或原樣）。"""
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        blobs, objects = [], []
+        for number in range(1, document.xref_length()):
+            source = document.xref_object(number, compressed=True)
+            objects.append(source)
+            blobs.append(source.encode())
+            if document.xref_is_stream(number):
+                blobs.append(document.xref_stream(number) or b"")
+    found = [name for name, value in streams.items() if any(value in blob for blob in blobs)]
+    for name, value in strings.items():
+        forms = [value.encode(), value.encode("utf-16-be"), value.encode("utf-16-be").hex().encode(),
+                 value.encode("utf-16-be").hex().upper().encode()]
+        if any(form in blob for blob in blobs for form in forms) or any(value in source for source in objects):
+            found.append(name)
+    pages = sum("/Type/Page/" in o or "/Type/Page>>" in o for o in objects)
+    return found, pages
+
+
+def prune_pictures(data, indexes):
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        # 註記另外檢查；只比頁面內容（含表單、圖樣、軟遮罩、圖層）。
+        return [document[i].get_pixmap(annots=False).samples for i in indexes]
+
+
+def prune_tests(pw, work):
+    SHOTS.mkdir(exist_ok=True)
+    folder = work / "刪頁清除"
+    folder.mkdir()
+    context = launch(pw, str(work / "profile-prune"))
+    allow_file_access(context)
+
+    def open_new(name, **options):
+        (folder / name).mkdir()
+        pdf = folder / name / "文件.pdf"
+        marks = make_prune_pdf(pdf, **options)
+        page = open_pdf(context, pdf)
+        page.wait_for_timeout(800)
+        return pdf, page, marks
+
+    def verify(label, data, source, marks, kept):
+        if not data:
+            check(f"刪頁清除：{label}有寫出", False)
+            return
+        found, pages = prune_leftovers(data, *marks)
+        check(f"刪頁清除：{label}不含被刪頁的內容、資源、圖層名稱", not found and pages == len(kept), f"{found} 頁物件 {pages}")
+        same = [a == b for a, b in zip(prune_pictures(data, range(len(kept))), prune_pictures(source, kept))]
+        check(f"刪頁清除：{label}留下的頁畫面不變", all(same), str(same))
+        # get_ocgs 的 on 受 /AS 影響，隱藏狀態直接讀預設設定的 OFF。
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            groups = document.get_ocgs()
+            off = document.get_layer().get("off") or []
+        layers = sorted((group["name"], number in off) for number, group in groups.items())
+        check(f"刪頁清除：{label}留下的圖層與隱藏狀態保住",
+              layers == [("保留隱藏層", True), ("保留顯示層", False)], str(layers))
+
+    pdf, page, marks = open_new("儲存")
+    source = pdf.read_bytes()
+    found, pages = prune_leftovers(source, *marks)
+    check("刪頁清除：對照組，原檔驗得出全部標記", len(found) == len(marks[0]) + len(marks[1]) and pages == 3, f"{found} {pages}")
+    select_pages(page, 2)
+    manage_pages(page, "Delete", 2)
+    save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+    verify("儲存", pdf.read_bytes(), source, marks, [0, 2])
+    page.close()
+
+    # 表單的預設資源和頁面共用同一張資源表。
+    pdf, page, marks = open_new("表單資源", form_defaults=True)
+    source = pdf.read_bytes()
+    select_pages(page, 2)
+    manage_pages(page, "Delete", 2)
+    save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+    data = pdf.read_bytes()
+    verify("儲存（表單資源和頁面共用）", data, source, marks, [0, 2])
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        keys = document.xref_get_keys(document[0].xref)
+    check("刪頁清除：留下的頁保住標準鍵、不帶自訂鍵", "Tabs" in keys and not [k for k in keys if k.startswith("Yj")], str(keys))
+    page.close()
+
+    pdf, page, marks = open_new("匯出")
+    select_pages(page, 1, 3)
+    page.evaluate("""() => { PDFViewerApplication.downloadManager.download = (data, url, name) => {
+        let text = ""; for (const byte of data) text += String.fromCharCode(byte); window.__out = btoa(text); }; }""")
+    manage_pages(page, "Export")
+    page.wait_for_function("() => window.__out", timeout=LOAD_WAIT_MS)
+    verify("匯出選取頁", base64.b64decode(page.evaluate("window.__out")), source, marks, [0, 2])
+    page.close()
+
+    pdf, page, marks = open_new("加密")
+    select_pages(page, 2)
+    manage_pages(page, "Delete", 2)
+    expire_activation(page)
+    page.evaluate("window.__pick = '清除-加密.pdf'")
+    call, locked = encrypt_click(page)
+    if locked:
+        with pymupdf.open(stream=locked, filetype="pdf") as document:
+            document.authenticate("")
+            locked = document.tobytes(encryption=pymupdf.PDF_ENCRYPT_NONE)
+        found, pages = prune_leftovers(locked, *marks)
+    check("刪頁清除：加密另存不含被刪頁的內容、資源、圖層名稱", bool(locked) and not found and pages == 2,
+          f"{found} {pages}" if locked else "沒寫出")
+    page.close()
+
+    # 被刪頁的內容串流同時是留下頁面用 Do 畫的 Form XObject：不能跟著刪掉。
+    (folder / "共用").mkdir()
+    pdf = folder / "共用" / "文件.pdf"
+    write_pdf(pdf, {
+        1: b"<</Type /Catalog /Pages 2 0 R>>",
+        2: b"<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 400 400]>>",
+        3: b"<</Type /Page /Parent 2 0 R /Contents 5 0 R /Resources <<>>>>",
+        4: b"<</Type /Page /Parent 2 0 R /Contents 6 0 R /Resources <</XObject <</Fx 5 0 R>> /Font <</F1 7 0 R>>>>>>",
+        5: stream(b"0.2 g 50 50 150 100 re f", b"/Type /XObject /Subtype /Form /BBox [0 0 400 400]"),
+        6: stream(b"/Fx Do BT /F1 24 Tf 20 360 Td (PAGE2) Tj ET"),
+        7: b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+    })
+    source = pdf.read_bytes()
+    page = open_pdf(context, pdf)
+    page.wait_for_timeout(800)
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 1)
+    save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+    data = pdf.read_bytes()
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        pages, dark = len(document), min(document[0].get_pixmap(clip=pymupdf.Rect(60, 260, 190, 340)).samples)
+    check("刪頁清除：被刪頁的內容串流仍被留下的頁當表單畫時，畫面不變",
+          data != source and pages == 1 and dark < 100 and prune_pictures(data, [0]) == prune_pictures(source, [1]),
+          f"{pages} {dark}")
+    page.close()
+    context.close()
+
+
+def make_redact_pdf(path, rotate=0, crop=False, elsewhere=False):
+    """第 2 頁放假個資；同一字串刻意再放進附件、書籤、屬性、XMP、結構樹、文章串。第 2、3 頁各有一個隱藏圖層。"""
+    with pymupdf.open() as document:
+        for number in range(1, 4):
+            document.new_page().insert_text((72, 100), f"PAGE{number}", fontsize=30)
+        hidden = document.add_ocg("隱藏", on=False)
+        page = document[1]
+        page.insert_text((100, 300), SECRET, fontname="china-t", fontsize=24)
+        page.insert_text((72, 700), "PUBLIC-P2", fontsize=20)
+        page.insert_text((72, 500), "HIDDEN-LAYER-P2", fontsize=30, oc=hidden)
+        page.add_freetext_annot(pymupdf.Rect(100, 330, 330, 360), NOTE_SECRET, fontsize=14)
+        for number, rect, value in ((1, (100, 380, 330, 400), FIELD_SECRET), (2, (72, 380, 300, 400), "KEEP-VALUE")):
+            widget = pymupdf.Widget()
+            widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+            widget.field_name = f"field{number}"
+            widget.field_value = value
+            widget.rect = pymupdf.Rect(*rect)
+            document[number].add_widget(widget)
+        document[2].insert_text((72, 500), HIDDEN_KEEP, fontsize=30, oc=hidden)
+        if elsewhere:
+            document[2].insert_text((72, 650), SECRET, fontname="china-t", fontsize=14)
+        document.set_toc([[1, SECRET, 2]])
+        document.set_metadata({"title": SECRET, "subject": NOTE_SECRET, "keywords": FIELD_SECRET})
+        document.set_xml_metadata(f'<x:xmpmeta xmlns:x="adobe:ns:meta/">{SECRET} {NOTE_SECRET}</x:xmpmeta>')
+        document.embfile_add("個資.txt", SECRET.encode())
+        text = "<" + ("\ufeff" + SECRET).encode("utf-16-be").hex() + ">"
+        catalog = document.pdf_catalog()
+        tree, element, thread, bead = (document.get_new_xref() for _ in range(4))
+        page_ref = f"{document[1].xref} 0 R"
+        document.update_object(element, f"<</Type /StructElem /S /P /P {tree} 0 R /Alt {text} /ActualText {text} /Pg {page_ref}>>")
+        document.update_object(tree, f"<</Type /StructTreeRoot /K {element} 0 R>>")
+        document.update_object(thread, f"<</Type /Thread /F {bead} 0 R /I <</Title {text}>>>>")
+        document.update_object(bead, f"<</Type /Bead /T {thread} 0 R /N {bead} 0 R /V {bead} 0 R /P {page_ref} /R [0 0 10 10]>>")
+        document.xref_set_key(catalog, "StructTreeRoot", f"{tree} 0 R")
+        document.xref_set_key(catalog, "Threads", f"[{thread} 0 R]")
+        document.xref_set_key(document[1].xref, "B", f"[{bead} 0 R]")
+        if crop:
+            page.set_cropbox(pymupdf.Rect(40, 60, 560, 780))
+        page.set_rotation(rotate)
+        document.save(path)
+
+
+def leftovers(data, secrets=SECRETS):
+    """逐一解壓每個物件（含影像串流）找被遮字串的位元組寫法，再加上抽文字、註記、欄位、書籤、附件、屬性、XMP。"""
+    found = []
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        blobs = [data]
+        for xref in range(1, document.xref_length()):
+            blobs.append(document.xref_object(xref).encode())
+            if document.xref_is_stream(xref):
+                blobs.append(document.xref_stream(xref) or b"")
+        texts = [str(document.metadata), document.get_xml_metadata(), str(document.get_toc()), str(document.embfile_names())]
+        for page in document:
+            texts.append(page.get_text())
+            texts += [a.info["content"] for a in page.annots()]
+            texts += [str(w.field_value) for w in page.widgets()]
+    for secret in secrets:
+        forms = [secret.encode(), secret.encode("utf-16-be"), secret.encode("utf-16-be").hex().encode(),
+                 secret.encode("utf-16-be").hex().upper().encode()]
+        if any(form in blob for blob in blobs for form in forms) or any(secret in text for text in texts):
+            found.append(secret)
+    return found
+
+
+def layer_state(data):
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        return [(g["name"], g["on"]) for g in document.get_ocgs().values()]
+
+
+def page_box(page, number, selector):
+    page.evaluate("n => PDFViewerApplication.page = n", number)
+    target = page.locator(f'#viewer .page[data-page-number="{number}"] {selector}').first
+    target.wait_for(state="attached", timeout=LOAD_WAIT_MS)
+    target.evaluate("e => e.scrollIntoView({ block: 'center' })")
+    page.wait_for_timeout(500)
+    return target.bounding_box()
+
+
+def draw_over(page, area, pad=4):
+    # 從左下往右上拖：已拉好的框右上角有刪除鈕，從左上起拖可能正好按在鄰框的鈕上。
+    drag(page, (area["x"] - pad, area["y"] + area["height"] + pad), area["width"] + 2 * pad, -(area["height"] + 2 * pad))
+
+
+def box_secrets(page, number=2):
+    """遮蔽模式下框住第 number 頁的個資、文字註記與欄位。"""
+    page_box(page, number, '.textLayer span:has-text("A123456789")')
+    name, code = (page.locator(f'#viewer .page[data-page-number="{number}"] .textLayer span:has-text("{text}")').first.bounding_box()
+                  for text in ("王小明", "A123456789"))
+    draw_over(page, {"x": min(name["x"], code["x"]), "y": min(name["y"], code["y"]),
+                     "width": max(name["x"] + name["width"], code["x"] + code["width"]) - min(name["x"], code["x"]),
+                     "height": max(name["y"] + name["height"], code["y"] + code["height"]) - min(name["y"], code["y"])})
+    for selector in (".freeTextAnnotation", ".textWidgetAnnotation"):
+        draw_over(page, page_box(page, number, selector))
+    count = page.locator(".yj-redactBox").count()
+    if count != 3:
+        print("（框數不對）", count, name, code, page.viewport_size)
+
+
+def redact_asked(page):
+    """等確認框出現並回傳內容；沒出現確認框就失敗時回傳空字串。"""
+    page.wait_for_function("() => document.querySelector('#pdfstampConfirmDialog') || window.__alerts?.length", timeout=90000)
+    return page.evaluate("document.querySelector('#pdfstampConfirmDialog p')?.textContent || ''")
+
+
+def redact_save(page):
+    """按「另存遮蔽檔」並確定；回傳寫出的內容，沒寫出為 None。"""
+    page.evaluate("() => { window.__saved = null; window.__calls = []; window.__alerts = []; window.__removed = false; }")
+    page.click("#pdfstampRedactSave")
+    asked = redact_asked(page)
+    page.evaluate("text => window.__asked = text", asked)
+    if asked:
+        expire_activation(page)
+        page.click("#pdfstampConfirmOk")
+        page.wait_for_function("() => window.__saved || window.__alerts.length || window.__removed", timeout=90000)
+    page.wait_for_timeout(500)
+    saved = page.evaluate("window.__saved")
+    if not saved:
+        print("（遮蔽未寫出）alerts=", page.evaluate("window.__alerts"))
+    return base64.b64decode(saved) if saved else None
+
+
+def image_only(data, sizes):
+    """輸出只能是圖片頁：回傳不符合的項目。sizes：各頁應有的 (寬, 高)。"""
+    problems = []
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        if [(round(p.rect.width), round(p.rect.height)) for p in document] != sizes:
+            problems.append(f"尺寸 {[(round(p.rect.width), round(p.rect.height)) for p in document]}/{sizes}")
+        for number, page in enumerate(document, 1):
+            info = page.get_image_info()
+            dpi = info[0]["width"] / page.rect.width * 72 if info else 0
+            if len(page.get_images()) != 1 or abs(dpi - 200) > 2 or page.get_text().strip() or page.get_fonts() \
+                    or list(page.annots()) or list(page.widgets()) or page.get_drawings():
+                problems.append(f"第 {number} 頁 {len(page.get_images())} 圖 {dpi:.0f}dpi")
+        catalog = document.pdf_catalog()
+        keys = set(document.xref_get_keys(catalog))
+        if keys != {"Type", "Pages"}:
+            problems.append(f"目錄 {sorted(keys)}")
+        if document.xref_length() != 3 + 3 * len(document) or document.embfile_count() or document.get_toc() \
+                or document.get_xml_metadata() or any(document.metadata.get(k) for k in ("title", "subject", "keywords")):
+            problems.append(f"物件 {document.xref_length()} 或附屬資料")
+    return problems
+
+
+def write_pdf(path, objects, extra=b"", wrong=()):
+    """objects：{編號: 本體}；extra：附在物件之後、xref 不指到的內容；wrong：xref 位移故意寫錯的編號。"""
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = {}
+    for number, body in objects.items():
+        offsets[number] = len(out)
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    out += extra
+    for number in wrong:
+        offsets[number] += 7
+    start, size = len(out), max(objects) + 1
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % size
+    out += b"".join(b"%010d 00000 n \n" % offsets[i] if i in offsets else b"0000000000 65535 f \n" for i in range(1, size))
+    out += b"trailer\n<</Size %d /Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (size, start)
+    path.write_bytes(bytes(out))
+
+
+def stream(data, body=b""):
+    return b"<<" + body + b" /Length %d>>\nstream\n" % len(data) + data + b"\nendstream"
+
+
+def mosaic_tone(column, row):
+    """馬賽克圖案（照 ext/yinji_redact.js 的 tone 獨立重寫）。"""
+    value = (column * 374761393 + row * 668265263) & 0xFFFFFFFF
+    value = ((value ^ (value >> 13)) * 1274126177) & 0xFFFFFFFF
+    return (96, 128, 160, 192)[(value >> 16) & 3]
+
+
+def image_region(data, index, rect):
+    """輸出第 index 頁那張圖在 rect（顯示座標，pt）內的像素：[(x, y, (r, g, b))]。向外取整。"""
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        page = document[index]
+        pix = pymupdf.Pixmap(document, page.get_images()[0][0])
+        scale = pix.width / page.rect.width
+    x1, y1, x2, y2 = rect
+    return [(x, y, pix.pixel(x, y)) for y in range(int(y1 * scale), math.ceil(y2 * scale))
+            for x in range(int(x1 * scale), math.ceil(x2 * scale))]
+
+
+def mosaic_diff(data, index, rect):
+    """rect 內和馬賽克圖案的最大差距（200 dpi 下 24 像素一格）。"""
+    return max(abs(v - mosaic_tone(x // 24, y // 24)) for x, y, rgb in image_region(data, index, rect) for v in rgb)
+
+
+def ink_diff(original, data, index, rect):
+    """原檔 rect 內的字跡像素（深色點）：回傳（點數, 輸出同位置和馬賽克圖案的最大差距）。"""
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        page = document[index]
+        image = pymupdf.Pixmap(document, page.get_images()[0][0])
+        k = image.width / page.rect.width
+    with pymupdf.open(stream=original, filetype="pdf") as document:
+        was = document[index].get_pixmap(matrix=pymupdf.Matrix(k, k), clip=pymupdf.Rect(*rect), colorspace=pymupdf.csGRAY)
+    ink = [(was.x + i % was.width, was.y + i // was.width) for i, v in enumerate(was.samples) if v < 128]
+    return len(ink), max((abs(v - mosaic_tone(x // 24, y // 24)) for x, y in ink for v in image.pixel(x, y)), default=0)
+
+
+def redact_mosaic_tests(context, folder):
+    """同一個框、底下內容不同的兩份檔，框區像素相同；拉框中的預覽；小框與大框。"""
+    outputs = []
+    for name, content in (("甲", b"0 g BT /F1 24 Tf 40 300 Td (MMMM 1234567) Tj ET 60 120 200 80 re f"),
+                          ("乙", b"1 0 0 rg 20 40 360 340 re f 0 0 1 rg BT /F1 40 Tf 60 300 Td (XyZ) Tj ET")):
+        (folder / f"圖案{name}").mkdir()
+        pdf = folder / f"圖案{name}" / "文件.pdf"
+        write_pdf(pdf, {
+            1: b"<</Type /Catalog /Pages 2 0 R>>",
+            2: b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
+            3: b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources <</Font <</F1 5 0 R>>>> /Contents 4 0 R>>",
+            4: stream(content),
+            5: b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+        })
+        page = open_pdf(context, pdf)
+        page.evaluate("PDFViewerApplication.pdfViewer.currentScaleValue = '1'")
+        page.wait_for_timeout(800)
+        page.click("#pdfstampRedact")
+        sheet = page.locator('#viewer .page[data-page-number="1"] .canvasWrapper').bounding_box()  # 不含頁框
+        k = sheet["width"] / 400
+        # 小框（約一個字）與大框（拉框中先截圖再放開）。
+        drag(page, (sheet["x"] + 320 * k, sheet["y"] + 30 * k), 14 * k, 12 * k)
+        page.mouse.move(sheet["x"] + 30 * k, sheet["y"] + 70 * k)
+        page.mouse.down()
+        page.mouse.move(sheet["x"] + 280 * k, sheet["y"] + 300 * k, steps=5)
+        page.screenshot(path=SHOTS / f"redact-拉框中-{name}.png")
+        page.mouse.up()
+        data = redact_save(page)
+        if data:
+            with pymupdf.open(stream=data, filetype="pdf") as document:
+                document[0].get_pixmap(dpi=144).save(SHOTS / f"redact-輸出-馬賽克-{name}.png")
+        outputs.append(data)
+        page.close()
+    ok = all(outputs)
+    areas = ((30, 70, 280, 300), (320, 30, 334, 42))
+    regions = [[image_region(data, 0, area) for area in areas] for data in outputs] if ok else []
+    diffs = [mosaic_diff(data, 0, area) for data in outputs for area in areas] if ok else []
+    check("打馬賽克：同一個框、底下內容不同的兩份檔，框區像素相同且整塊是馬賽克",
+          ok and regions[0] == regions[1] and max(diffs) <= 8, str(diffs))
+    # 小框也有深淺變化。
+    small = [rgb[0] for _, _, rgb in regions[0][1]] if ok else [0]
+    check("打馬賽克：小框看得出是馬賽克", max(small) - min(small) >= 28, f"{min(small)} {max(small)}")
+
+
+def redact_review_tests(context, folder):
+    """安全審查的情境（假資料）。"""
+    helvetica = b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>"
+
+    def box_and_save(pdf, number, text, edit=None):
+        page = open_pdf(context, pdf)
+        page.evaluate("PDFViewerApplication.pdfViewer.currentScaleValue = '1'")
+        page.wait_for_timeout(800)
+        if edit:
+            edit(page)
+        page.click("#pdfstampRedact")
+        draw_over(page, page_box(page, number, f'.textLayer span:has-text("{text}")'))
+        data = redact_save(page)
+        asked = page.evaluate("window.__asked")
+        page.close()
+        return data, asked
+
+    def gray(data, index, rect):
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            return document[index].get_pixmap(clip=pymupdf.Rect(*rect), colorspace=pymupdf.csGRAY).samples
+
+    def place(name):
+        (folder / name).mkdir()
+        return folder / name / "文件.pdf"
+
+    # 壞 xref：xref 指到的頁面樹是「個資頁在前」，檔案裡還有一份順序相反的定義；有一筆位移寫錯，
+    # 整份重建的解析器會拿到另一種頁序。塗黑的必須是使用者框的那一頁。
+    objects = {
+        1: b"<</Type /Catalog /Pages 2 0 R>>",
+        2: b"<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 400 400]>>",
+        3: b"<</Type /Page /Parent 2 0 R /Resources <</Font <</F1 7 0 R>>>> /Contents 5 0 R>>",
+        4: b"<</Type /Page /Parent 2 0 R /Resources <</Font <</F1 7 0 R>>>> /Contents 6 0 R>>",
+        5: stream(b"BT /F1 24 Tf 40 300 Td (SECRET-XREF) Tj ET"),
+        6: stream(b"BT /F1 24 Tf 40 100 Td (PUBLIC-XREF) Tj ET"),
+        7: helvetica,
+        8: b"<</Unused true>>",
+    }
+    again = b"2 0 obj\n<</Type /Pages /Kids [4 0 R 3 0 R] /Count 2 /MediaBox [0 0 400 400]>>\nendobj\n"
+    secret, public = (30, 70, 300, 110), (30, 270, 300, 310)
+    seal = folder / "章.png"
+    make_seal(seal)
+    for name, edit in (("壞xref", None), ("壞xref未存章", lambda page: add_signature(page, seal))):
+        pdf = place(name)
+        write_pdf(pdf, objects, extra=again, wrong=(8,))
+        data, _ = box_and_save(pdf, 1, "SECRET-XREF", edit)
+        if data:
+            # 第 1 頁（使用者框的）個資位置是馬賽克；第 2 頁是另一頁，個資位置空白、自己的字還在。
+            ok = mosaic_diff(data, 0, (40, 82, 180, 96)) <= 8 and min(gray(data, 1, secret)) > 240 and min(gray(data, 1, public)) < 128
+        else:
+            ok = edit is not None  # 有未存內容時，頁序對不起來可以拒絕，不能塗錯頁
+        check(f"遮蔽：{name}，蓋到的是使用者框的那一頁", ok, "沒寫出" if not data else "")
+
+    # 共用 Resources 的子集編碼字型、未框頁的 /AF 與自訂鍵、/PageLabels。
+    cmap = (b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange "
+            b"6 beginbfchar <01> <0053> <02> <0045> <03> <0043> <04> <0052> <05> <0045> <06> <0054> endbfchar endcmap end end")
+    objects = {
+        1: b"<</Type /Catalog /Pages 2 0 R /PageLabels <</Nums [0 <</S /r>>]>>>>",
+        2: b"<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 400 400] /Resources 10 0 R>>",
+        3: b"<</Type /Page /Parent 2 0 R /Contents 5 0 R>>",
+        4: b"<</Type /Page /Parent 2 0 R /Contents 6 0 R /AF [20 0 R] /YjCustom (KEY-SECRET-42) /YjData 22 0 R>>",
+        5: stream(b"BT /F2 24 Tf 40 300 Td <010203040506> Tj ET"),
+        6: stream(b"BT /F1 24 Tf 40 100 Td (PUBLIC-AF) Tj ET"),
+        10: b"<</Font <</F1 11 0 R /F2 12 0 R>>>>",
+        11: helvetica,
+        12: b"<</Type /Font /Subtype /Type1 /BaseFont /QZXJKV+Helvetica /FirstChar 1 /LastChar 6"
+            b" /Widths [600 600 600 600 600 600] /Encoding <</Type /Encoding /Differences [1 /S /E /C /R /E /T]>> /ToUnicode 13 0 R>>",
+        13: stream(cmap),
+        20: b"<</Type /Filespec /F (a.txt) /EF <</F 21 0 R>> /AFRelationship /Data>>",
+        21: stream(b"AF-SECRET-42", b"/Type /EmbeddedFile"),
+        22: stream(b"DATA-SECRET-42"),
+    }
+    pdf = place("附屬資料")
+    write_pdf(pdf, objects)
+    data, asked = box_and_save(pdf, 1, "SECRET")
+    secrets = ["SECRET", "QZXJKV", "KEY-SECRET-42", "AF-SECRET-42", "DATA-SECRET-42", "beginbfchar", "PageLabels"]
+    found = leftovers(data, secrets) if data else None
+    problems = image_only(data, [(400, 400)] * 2) if data else None
+    check("遮蔽：共用字型、未框頁的 /AF 與自訂鍵都不在輸出；有 /PageLabels 的檔可以遮蔽",
+          found == [] and problems == [] and mosaic_diff(data, 0, (42, 82, 120, 96)) <= 8
+          and min(gray(data, 1, (30, 270, 300, 310))) < 128, f"{found} {problems}")
+
+    # 裁切框外的文字：看不到就不進輸出，也不拿來提醒。
+    objects = {
+        1: b"<</Type /Catalog /Pages 2 0 R>>",
+        2: b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
+        3: b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /CropBox [0 200 400 400]"
+           b" /Resources <</Font <</F1 5 0 R>>>> /Contents 4 0 R>>",
+        4: stream(b"BT /F1 24 Tf 40 300 Td (SHARED-CROP) Tj ET BT /F1 24 Tf 40 50 Td (SHARED-CROP OUTSIDE-CROP) Tj ET"),
+        5: helvetica,
+    }
+    pdf = place("裁切框外")
+    write_pdf(pdf, objects)
+    data, asked = box_and_save(pdf, 1, "SHARED-CROP")
+    found = leftovers(data, ["SHARED-CROP", "OUTSIDE-CROP"]) if data else None
+    problems = image_only(data, [(400, 200)]) if data else None
+    check("遮蔽：裁切框外的文字不在輸出，也不當成別處還有相同文字", found == [] and problems == [] and "頁也找得到" not in asked,
+          f"{found} {problems} {asked}")
+
+
+def make_field_pdf(path, extra=None):
+    """外觀串流和欄位值不一致的表單（假資料）。欄位矩形（左上原點）：第 n 個在 y=30+50n 到 60+50n、x=50 到 250。
+    extra：換掉欄位清單（拒絕情境用）。"""
+    def hexed(value):
+        return b"<FEFF" + value.encode("utf-16-be").hex().encode() + b">"
+
+    def form(data):
+        return stream(data, b"/Type /XObject /Subtype /Form /BBox [0 0 200 30] /Resources <</Font <</Helv 7 0 R>>>>")
+
+    fields = extra or [
+        b"/FT /Tx /V (ok) /AP <</N 30 0 R>>",  # 外觀是另一段文字：檢視器顯示外觀的字
+        b"/FT /Tx /V (ok) /AP <</N 31 0 R>>",  # 外觀是圖形（黑塊）：檢視器顯示 ok
+        b"/FT /Tx /V " + hexed("王大明"),  # 有值沒有外觀
+        b"/FT /Tx /V " + hexed("台北市信義區"),
+        b"/FT /Ch /Ff 131072 /Opt [[(a) " + hexed("第一選項") + b"] [(b) " + hexed("第二選項") + b"]] /V (b)",
+    ]
+    ids = range(10, 10 + len(fields))
+    refs = b" ".join(b"%d 0 R" % i for i in ids)
+    objects = {
+        1: b"<</Type /Catalog /Pages 2 0 R /AcroForm <</Fields [" + refs + b"] /DR <</Font <</Helv 7 0 R>>>>>>>>",
+        2: b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
+        3: b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources <</Font <</Helv 7 0 R>>>> /Contents 4 0 R"
+           b" /Annots [" + refs + b"]>>",
+        4: stream(b"BT /Helv 20 Tf 40 30 Td (MARKER) Tj ET"),
+        7: b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+        30: form(b"BT /Helv 14 Tf 2 10 Td (APTEXT-DIFFERENT) Tj ET"),
+        31: form(b"0 g 0 0 200 30 re f"),
+    }
+    for index, (number, body) in enumerate(zip(ids, fields)):
+        top = 370 - 50 * index
+        objects[number] = (b"<</Type /Annot /Subtype /Widget /P 3 0 R /F 4 /Rect [50 %d 250 %d] /T (f%d)"
+                           b" /DA (/Helv 14 Tf 0 g) " % (top - 30, top, index) + body + b">>")
+    write_pdf(path, objects)
+
+
+def redact_field_tests(context, folder):
+    """遮蔽輸出的表單欄位要和檢視器看到的一樣，做不到就不寫檔。"""
+    def open_fields(name, fields=None):
+        (folder / name).mkdir()
+        pdf = folder / name / "文件.pdf"
+        make_field_pdf(pdf, fields)
+        page = open_pdf(context, pdf)
+        page.evaluate("PDFViewerApplication.pdfViewer.currentScaleValue = '1'")
+        page.wait_for_timeout(1000)
+        return page
+
+    def redact_marker(page):
+        page.click("#pdfstampRedact")
+        draw_over(page, page_box(page, 1, '.textLayer span:has-text("MARKER")'))
+        return redact_save(page)
+
+    def inks(data):
+        """各欄位的（深色像素比例, 字跡寬度 pt）。輸出 200 dpi 的欄位區域，外框除外。"""
+        result = []
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            for index in range(5):
+                clip = pymupdf.Rect(51, 31 + 50 * index, 249, 59 + 50 * index)
+                pix = document[0].get_pixmap(clip=clip, colorspace=pymupdf.csGRAY, dpi=144)
+                dark = [i % pix.width for i, v in enumerate(pix.samples) if v < 128]
+                result.append((len(dark) / len(pix.samples), (max(dark) - min(dark) + 1) / 2 if dark else 0))
+        return result
+
+    shown = "() => [...document.querySelectorAll('#viewer .annotationLayer :is(input, select)')].map(e =>" \
+            " e.tagName === 'SELECT' ? e.selectedOptions[0]?.textContent : e.value)"
+    expected = ["APTEXT-DIFFERENT", "ok", "王大明", "台北市信義區", "第二選項"]
+
+    page = open_fields("欄位")
+    seen = page.evaluate(shown)
+    data = redact_marker(page)
+    found = inks(data) if data else []
+    # 字寬：14pt 的 ok 約 15pt；APTEXT-DIFFERENT 約 140pt；中文一字 14pt。
+    ok = len(found) == 5 and all(0 < ratio < 0.3 for ratio, _ in found) and 100 < found[0][1] < 165 and found[1][1] < 20 \
+        and 36 < found[2][1] < 48 and 78 < found[3][1] < 90 and 50 < found[4][1] < 62
+    check("遮蔽欄位：輸出畫的是檢視器裡看到的值（外觀是別的字或圖形、沒有外觀、中文、下拉選單）",
+          seen == expected and ok, f"{seen} {[(round(r, 3), w) for r, w in found]}")
+    if data:
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            document[0].get_pixmap(dpi=100).save(SHOTS / "redact-欄位.png")
+    page.close()
+
+    # 改過值、頁面重新繪製後：檢視器顯示改過的值，輸出也是。
+    page = open_fields("改過欄位")
+    page.locator("#viewer .annotationLayer input").nth(1).fill("WWWWWWWWWW")
+    page.evaluate("() => { PDFViewerApplication.pdfViewer.getPageView(0).reset(); PDFViewerApplication.forceRendering(); }")
+    page.wait_for_timeout(1500)
+    seen = page.evaluate(shown)
+    data = redact_marker(page)
+    width = inks(data)[1][1] if data else 0
+    check("遮蔽欄位：改過的值重繪後仍顯示，輸出一致", seen[1] == "WWWWWWWWWW" and width > 100, f"{seen} {width}")
+    page.close()
+
+    def hexed_value(value):
+        return b"<FEFF" + value.encode("utf-16-be").hex().encode() + b">"
+
+    page = open_fields("多行與梳狀", [b"/FT /Tx /Ff 4096 /V " + hexed_value("第一行"),
+                                   b"/FT /Tx /Ff 16777216 /MaxLen 10 /V " + hexed_value("梳狀欄位")])
+    data = redact_marker(page)
+    found = inks(data)[:2] if data else []
+    # 一行三字約 42pt；梳狀每格 20pt，四字約 74pt。
+    check("遮蔽欄位：中文多行與梳狀欄位畫得出", len(found) == 2 and 36 < found[0][1] < 48 and 66 < found[1][1] < 82,
+          str(found))
+    page.close()
+
+    hexed = b"<FEFF" + "甲".encode("utf-16-be").hex().encode() + b">"
+    for name, field in (("密碼欄", b"/FT /Tx /Ff 8192 /V (abc) /AP <</N 30 0 R>>"),
+                        ("中文清單方塊", b"/FT /Ch /Opt [" + hexed + b"] /V " + hexed),
+                        # 白字：檢視器的輸入框有底色看得到，畫在白紙上什麼都沒有。
+                        ("畫不出的欄位", b"/FT /Tx /V (abc) /DA (/Helv 14 Tf 1 g)")):
+        page = open_fields(name, [field])
+        data = redact_marker(page)
+        alerts = page.evaluate("window.__alerts")
+        check(f"遮蔽欄位：{name}不寫檔並說明", data is None and any("表單欄位" in a for a in alerts), str(alerts))
+        page.close()
+
+
+    # 本來就看不到的欄位：沒有字要畫，照常寫出。
+    for label, key, value in (("寬高零", "Rect", "[100 700 100 700]"), ("寬零", "Rect", "[100 700 100 730]"),
+                              ("頁面外", "Rect", "[900 900 1100 930]"), ("隱藏", "F", "2"), ("不顯示", "F", "32")):
+        name = f"看不到 {label}"
+        page = open_fields(name, [b"/FT /Tx /V (UNSEEN)"])
+        page.close()
+        pdf = folder / name / "文件.pdf"
+        with pymupdf.open(pdf) as document:
+            document.xref_set_key(next(document[0].widgets()).xref, key, value)
+            changed = document.tobytes()
+        pdf.write_bytes(changed)
+        page = open_pdf(context, pdf)
+        page.wait_for_timeout(1000)
+        data = redact_marker(page)
+        check(f"遮蔽欄位：{label}的欄位不擋寫出", bool(data), str(page.evaluate("window.__alerts")))
+        page.close()
+
+    # 可編輯下拉的自填值不在選項內：檢視器和輸出都要看得到。
+    options = b"/FT /Ch /Ff 393216 /Opt [(aaa) (bbb)] /V "
+    for label, value, shown_as in (("英數", b"(CUSTOM)", "CUSTOM"), ("中文", hexed_value("自填內容"), "自填內容")):
+        page = open_fields(f"自填 {label}", [options + value])
+        seen = page.evaluate(shown)
+        data = redact_marker(page)
+        width = inks(data)[0][1] if data else 0
+        check(f"遮蔽欄位：下拉自填值（{label}）檢視器與輸出都畫得出", seen == [shown_as] and width > 30, f"{seen} {width}")
+        page.close()
+
+
+def redact_tests(pw, work):
+    SHOTS.mkdir(exist_ok=True)
+    folder = work / "遮蔽"
+    folder.mkdir()
+    context = launch(pw, str(work / "profile-redact"))
+    allow_file_access(context)
+
+    def open_new(name, scale=None, **options):
+        (folder / name).mkdir()
+        pdf = folder / name / "文件.pdf"
+        make_redact_pdf(pdf, **options)
+        page = open_pdf(context, pdf)
+        if scale:
+            page.evaluate("s => PDFViewerApplication.pdfViewer.currentScaleValue = s", scale)
+        page.wait_for_timeout(800)
+        return pdf, page
+
+    for label, options in (("一般", {"scale": "1"}), ("放大", {"scale": "1.75"}), ("旋轉90", {"rotate": 90, "scale": "0.8"}),
+                           ("旋轉180裁切", {"rotate": 180, "crop": True}), ("旋轉270", {"rotate": 270, "scale": "page-fit"}),
+                           ("裁切", {"crop": True, "scale": "page-width"})):
+        pdf, page = open_new(label, **options)
+        before = pdf.read_bytes()
+        page.click("#pdfstampRedact")
+        box_secrets(page)
+        if label == "一般":
+            count = page.locator(".yj-redactBox").count()
+            sheet = page.locator('#viewer .page[data-page-number="2"]').bounding_box()
+            draw_over(page, {"x": sheet["x"] + 60, "y": 500, "width": 40, "height": 40})
+            page.locator(".yj-redactBox button").last.click()
+            check("遮蔽：可拉多框、可刪單一框", count == 3 and page.locator(".yj-redactBox").count() == 3,
+                  f"{count} {page.locator('.yj-redactBox').count()}")
+        page.evaluate("""() => { window.__status = []; new MutationObserver(() =>
+            window.__status.push(document.getElementById('pdfstampRedactStatus').textContent))
+            .observe(document.getElementById('pdfstampRedactStatus'), { childList: true }); }""")
+        data = redact_save(page)
+        name = page.evaluate("window.__calls[0]?.name")
+        ok = bool(data)
+        found = leftovers(data) if ok else None
+        check(f"遮蔽（{label}）：另存新檔、原檔不動、找不到被遮字串",
+              ok and name == "文件-馬賽克.pdf" and pdf.read_bytes() == before and found == [], f"{name} {found}")
+        if label == "一般":
+            asked, status = page.evaluate("[window.__asked, window.__status]")
+            check("遮蔽：確認框講明整份變圖片；別處沒有相同文字就不提醒；逐頁顯示進度",
+                  "每一頁" in asked and "搜尋" in asked and "請逐頁確認" in asked and "頁也找得到" not in asked and any("3/3" in t for t in status),
+                  f"{asked} {status[-3:]}")
+        if ok:
+            with pymupdf.open(stream=before, filetype="pdf") as original:
+                expected = [(round(p.rect.width), round(p.rect.height)) for p in original]
+            problems = image_only(data, expected)
+            check(f"遮蔽（{label}）：三頁都是約 200 dpi 的圖片頁、尺寸不變、沒有文字與任何附屬資料", not problems, str(problems))
+            # 原本有字跡的位置，輸出裡整塊要是馬賽克圖案。
+            with pymupdf.open(stream=before, filetype="pdf") as original, pymupdf.open(stream=data, filetype="pdf") as output:
+                source = original[1]
+                area = (source.search_for("A123456789")[0] * source.rotation_matrix).normalize()
+                pix = output[1].get_pixmap(dpi=100)
+                p1 = min(output[0].get_pixmap(clip=pymupdf.Rect(72, 70, 200, 110), colorspace=pymupdf.csGRAY).samples)
+                p3 = output[2]
+                hidden_pixels = p3.get_pixmap(clip=pymupdf.Rect(72, 470, 400, 505), colorspace=pymupdf.csGRAY).samples
+                value_pixels = p3.get_pixmap(clip=pymupdf.Rect(72, 380, 300, 400), colorspace=pymupdf.csGRAY).samples
+            ink, off = ink_diff(before, data, 1, tuple(area))
+            check(f"遮蔽（{label}）：個資原本的字跡全部被馬賽克蓋住", ink > 100 and off <= 8, f"{ink} {off}")
+            check(f"遮蔽（{label}）：隱藏圖層沒畫出來、沒框的頁文字與欄位值看得到",
+                  min(hidden_pixels) > 240 and min(value_pixels) < 128 and p1 < 128,
+                  f"{min(hidden_pixels)} {min(value_pixels)} {p1}")
+            (SHOTS / f"redact-輸出-{label}.png").write_bytes(pix.tobytes("png"))
+        page.close()
+
+    # 同一字串在沒框的頁也看得到：確認框列出頁碼，由使用者決定。
+    pdf, page = open_new("他頁", elsewhere=True, scale="1")
+    page.click("#pdfstampRedact")
+    box_secrets(page)
+    page.evaluate("() => { window.__saved = null; window.__calls = []; window.__alerts = []; }")
+    page.click("#pdfstampRedactSave")
+    asked = redact_asked(page)
+    page.screenshot(path=SHOTS / "redact-別頁提醒.png")
+    page.click("#pdfstampConfirmCancel")
+    calls, dialogs = page.evaluate("window.__calls.length"), page.locator("dialog[open]").count()
+    check("遮蔽：框住的文字別頁也有，確認框列出頁碼，取消不寫檔",
+          "第 3 頁也找得到" in asked and calls == 0 and dialogs == 0, f"{asked} {calls} {dialogs}")
+    data = redact_save(page)
+    with pymupdf.open(stream=data or pdf.read_bytes(), filetype="pdf") as document:
+        kept = min(document[2].get_pixmap(clip=pymupdf.Rect(72, 635, 250, 655), colorspace=pymupdf.csGRAY).samples)
+        texts = "".join(p.get_text() for p in document)
+    check("遮蔽：看過提醒後確定就寫檔，沒框的那一處仍看得到、抽不到文字", bool(data) and kept < 128 and not texts,
+          f"{kept} {texts[:40]!r}")
+    page.close()
+
+    # 未存的章、表單值與使用者打開的圖層：輸出是畫面上看到的那一份。
+    seal = folder / "假章.png"
+    make_seal(seal)
+    pdf, page = open_new("未存內容", scale="1")
+    page.evaluate("PDFViewerApplication.page = 1")
+    page.wait_for_timeout(800)
+    add_signature(page, seal)
+    page_box(page, 3, ".textWidgetAnnotation input")
+    page.locator('#viewer .page[data-page-number="3"] .textWidgetAnnotation input').fill("WWWWWWWWWWWWWWWW")
+    page.evaluate("""async () => { const viewer = PDFViewerApplication.pdfViewer;
+        const config = await viewer.optionalContentConfigPromise;
+        for (const [id] of config) config.setVisibility(id, true);
+        viewer.optionalContentConfigPromise = Promise.resolve(config); }""")
+    page.click("#pdfstampRedact")
+    box_secrets(page)
+    data = redact_save(page)
+    with pymupdf.open(stream=data or pdf.read_bytes(), filetype="pdf") as document:
+        p1 = document[0].get_pixmap(colorspace=pymupdf.csRGB)
+        stamped = sum(1 for i in range(0, len(p1.samples), 3) if p1.samples[i + 2] > p1.samples[i] + 40)
+        layer = min(document[2].get_pixmap(clip=pymupdf.Rect(72, 470, 400, 505), colorspace=pymupdf.csGRAY).samples)
+        value = document[2].get_pixmap(clip=pymupdf.Rect(200, 382, 300, 398), colorspace=pymupdf.csGRAY).samples
+    check("遮蔽：未存的章與表單值、使用者打開的圖層都畫進輸出",
+          bool(data) and stamped > 100 and layer < 128 and min(value) < 128, f"{stamped} {layer} {min(value)}")
+    page.close()
+
+    redact_mosaic_tests(context, folder)
+    redact_review_tests(context, folder)
+    redact_field_tests(context, folder)
+
+    pdf, page = open_new("取消", scale="1")
+    page.click("#pdfstampRedact")
+    box_secrets(page)
+    page.evaluate("window.__calls = []")
+    page.click("#pdfstampRedactSave")
+    page.screenshot(path=SHOTS / "redact-確認.png")
+    page.click("#pdfstampConfirmCancel")
+    calls = page.evaluate("window.__calls.length")
+    page.click("#pdfstampRedactCancel")
+    check("遮蔽：確認框取消不開存檔視窗；按取消離開、框清掉",
+          calls == 0 and page.locator(".yj-redactLayer").count() == 0 and page.is_hidden("#pdfstampRedactBar"))
+    page.close()
+
+    # 拖曳被系統中斷（pointercancel）：不能留著沒登記的馬賽克預覽。
+    pdf, page = open_new("中斷拖曳", scale="1")
+    page.click("#pdfstampRedact")
+    sheet = page.locator('#viewer .page[data-page-number="1"]').bounding_box()
+    page.mouse.move(sheet["x"] + 60, sheet["y"] + 60)
+    page.mouse.down()
+    page.mouse.move(sheet["x"] + 140, sheet["y"] + 110, steps=4)
+    ghost = page.locator(".yj-redactBox").count()
+    page.locator('#viewer .page[data-page-number="1"] .yj-redactLayer').dispatch_event("pointercancel", {"pointerId": 1})
+    left = page.locator(".yj-redactBox").count()
+    page.mouse.up()
+    check("遮蔽：拖曳被中斷時清掉預覽、不登記框",
+          ghost == 1 and left == 0 and page.locator(".yj-redactBox").count() == 0
+          and page.is_disabled("#pdfstampRedactSave"), f"{ghost} {left}")
+    # 有其他存檔進行中：不開始另存，也不把對方的忙碌旗標清掉。
+    draw_over(page, {"x": sheet["x"] + 60, "y": sheet["y"] + 60, "width": 60, "height": 40})
+    page.evaluate("() => { window.__calls = []; PDFViewerApplication._saveInProgress = true; }")
+    page.click("#pdfstampRedactSave")
+    page.wait_for_timeout(1500)
+    asked = page.locator("#pdfstampConfirmDialog").count()
+    calls, flag = page.evaluate("[window.__calls.length, PDFViewerApplication._saveInProgress]")
+    check("遮蔽：有其他存檔進行中就不開始另存", asked == 0 and calls == 0 and flag is True, f"{asked} {calls} {flag}")
+    page.close()
+
+    (folder / "簽章").mkdir()
+    pdf = folder / "簽章" / "文件.pdf"
+    make_numbered_pdf(pdf, pages=1, signed=True)
+    before = pdf.read_bytes()
+    page = open_pdf(context, pdf)
+    page.click("#pdfstampRedact")
+    sheet = page.locator('#viewer .page[data-page-number="1"]').bounding_box()
+    draw_over(page, {"x": sheet["x"] + 60, "y": sheet["y"] + 60, "width": 60, "height": 40})
+    page.evaluate("window.__calls = []")
+    page.click("#pdfstampRedactSave")
+    asked = redact_asked(page)
+    page.click("#pdfstampConfirmCancel")
+    check("遮蔽：簽章文件確認框講明簽章失效，取消不寫檔",
+          "簽章" in asked and page.evaluate("window.__calls.length") == 0 and pdf.read_bytes() == before, asked)
+    page.close()
+
+    # 按下後框被清空：照按下時的框遮，不能寫出全文。
+    pdf, page = open_new("按下後清空框", scale="1")
+    page.click("#pdfstampRedact")
+    box_secrets(page)
+    page.evaluate("() => { window.__saved = null; window.__alerts = []; }")
+    page.click("#pdfstampRedactSave")
+    redact_asked(page)
+    page.evaluate("() => document.querySelectorAll('.yj-redactBox button').forEach(b => b.click())")
+    left = page.locator(".yj-redactBox").count()
+    expire_activation(page)
+    page.click("#pdfstampConfirmOk")
+    page.wait_for_function("() => window.__saved || window.__alerts.length || window.__removed", timeout=90000)
+    saved = page.evaluate("window.__saved")
+    data = base64.b64decode(saved) if saved else None
+    found = leftovers(data) if data else None
+    check("遮蔽：確認框期間框被清空，仍照按下時的框遮蔽", left == 0 and found == [], f"{left} {found}")
+    page.close()
+
+    # 按下後頁面被改動：框的頁碼對不上，不寫檔。
+    pdf, page = open_new("按下後改頁", scale="1")
+    page.click("#pdfstampRedact")
+    box_secrets(page)
+    select_pages(page, 1)
+    page.evaluate("() => { window.__saved = null; window.__alerts = []; window.__removed = false; }")
+    page.click("#pdfstampRedactSave")
+    redact_asked(page)
+    page.evaluate("() => { document.getElementById('viewsManagerStatusActionButton').click();"
+                  " document.getElementById('viewsManagerStatusActionDelete').click(); }")
+    wait_pages(page, 2)
+    expire_activation(page)
+    page.click("#pdfstampConfirmOk")
+    page.wait_for_function("() => window.__saved || window.__alerts.length || window.__removed", timeout=90000)
+    saved, alerts = page.evaluate("[window.__saved, window.__alerts]")
+    check("遮蔽：確認框期間頁面被改動就不寫檔", not saved and bool(alerts), str(alerts))
+    page.close()
+
+    # 改過頁面、蓋過章再遮蔽。
+    pdf, page = open_new("改頁後", scale="1")
+    page.evaluate("PDFViewerApplication.page = 3")
+    page.wait_for_timeout(800)
+    add_signature(page, seal)
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 2)
+    page.evaluate("PDFViewerApplication.viewsManager.close()")
+    page.click("#pdfstampRedact")
+    box_secrets(page, number=1)
+    data = redact_save(page)
+    with pymupdf.open(stream=data or pdf.read_bytes(), filetype="pdf") as document:
+        pages = len(document)
+        texts = [p.get_text() for p in document]
+        p3 = document[-1].get_pixmap(colorspace=pymupdf.csRGB).samples
+        stamped = sum(1 for i in range(0, len(p3), 3) if p3[i + 2] > p3[i] + 40)
+    # 頁序看尺寸以外的內容：原第 3 頁有欄位值與章，排在遮蔽後的第 1 頁（原第 2 頁）之後。
+    check("遮蔽：刪頁、蓋章後遮蔽，頁序與章正確且找不到被遮字串",
+          bool(data) and pages == 2 and not "".join(texts) and stamped > 100 and leftovers(data) == [],
+          f"{pages} {stamped}")
+    page.close()
+
+    # 整理頁面的寫出也要保住隱藏圖層。
+    pdf, page = open_new("整理圖層")
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 2)
+    save(page, lambda: page.keyboard.press(f"{MOD}+s"))
+    data = pdf.read_bytes()
+    with pymupdf.open(stream=data, filetype="pdf") as document:
+        pixels = [min(document[n].get_pixmap(clip=pymupdf.Rect(72, 470, 400, 505), colorspace=pymupdf.csGRAY).samples)
+                  for n in (0, 1)]
+    check("整理頁面：刪頁後存檔，隱藏圖層仍隱藏", layer_state(data) == [("隱藏", False)] and min(pixels) > 240,
+          f"{layer_state(data)} {pixels}")
+    page.close()
+
+    pdf = folder / "加密.pdf"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 100), "LOCKED", fontsize=30)
+        document.save(pdf, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="")
+    page = open_pdf(context, pdf)
+    page.click("#pdfstampRedact")
+    alerts = page.evaluate("window.__alerts")
+    check("遮蔽：加密檔拒絕", bool(alerts) and "加密" in alerts[0] and page.is_hidden("#pdfstampRedactBar"), str(alerts))
+    page.close()
+
+    for theme, name in ((1, "淺色"), (2, "深色")):
+        with viewer_theme(context, theme):
+            pdf, page = open_new(f"外觀{theme}", scale="1")
+            page.click("#pdfstampRedact")
+            page.screenshot(path=SHOTS / f"redact-{name}-提示.png")
+            box_secrets(page)
+            page.screenshot(path=SHOTS / f"redact-{name}-框.png")
+            page.click("#pdfstampRedactSave")
+            page.wait_for_timeout(500)
+            page.screenshot(path=SHOTS / f"redact-{name}-確認.png")
+            page.click("#pdfstampConfirmCancel")
+            page.click("#pdfstampRedactCancel")
+            page.set_viewport_size({"width": 700, "height": 720})
+            page.wait_for_timeout(800)
+            page.click("#secondaryToolbarToggleButton")
+            page.wait_for_timeout(500)
+            page.screenshot(path=SHOTS / f"redact-{name}-選單.png")
+            check(f"遮蔽（{name}）：窄視窗時工具列按鈕收進「更多」選單",
+                  page.is_hidden("#pdfstampRedact") and page.is_visible("#pdfstampSecondaryRedact"))
+            page.click("#pdfstampSecondaryRedact")
+            check(f"遮蔽（{name}）：從選單進入遮蔽模式，選單收起",
+                  page.is_visible("#pdfstampRedactBar") and page.is_hidden("#secondaryToolbar"))
+            page.click("#pdfstampRedactCancel")
+            for width in (1280, 1199, 1000):
+                page.set_viewport_size({"width": width, "height": 720})
+                page.wait_for_timeout(500)
+                page.click("#secondaryToolbarToggleButton")
+                page.wait_for_timeout(300)
+                in_toolbar, in_menu = page.is_visible("#pdfstampRedact"), page.is_visible("#pdfstampSecondaryRedact")
+                page.click("#secondaryToolbarToggleButton")
+                check(f"遮蔽（{name}）：{width}px 時按鈕只在{'工具列' if width == 1280 else '「更多」選單'}",
+                      (in_toolbar, in_menu) == (width == 1280, width != 1280), f"{in_toolbar} {in_menu}")
+            page.set_viewport_size({"width": 1280, "height": 720})
+            page.wait_for_timeout(500)
+            label_box = page.locator("#pdfstampRedact > span").bounding_box()
+            check(f"打馬賽克（{name}）：工具列按鈕有文字", page.inner_text("#pdfstampRedact").strip() == "打馬賽克"
+                  and label_box["width"] > 30, str(label_box))
+            page.screenshot(path=SHOTS / f"redact-{name}-工具列.png")
+            for width in (1000, 400):
+                page.set_viewport_size({"width": width, "height": 720})
+                page.wait_for_timeout(800)
+                page.screenshot(path=SHOTS / f"redact-{name}-{width}.png")
+            page.close()
+    context.close()
 
 
 def main_flow(pw, work):
@@ -4950,19 +6360,273 @@ def main_flow(pw, work):
     TIMINGS.append(("主流程", time.monotonic() - started))
 
 
+# ---- 縮小檔案 ----
+
+def make_scan_pdf(path, pages=1, signed=False):
+    """假掃描件：每頁一張品質 95 的 RGB JPEG（DeviceRGB，qpdf 才處理得了）加看不見的文字層。"""
+    noise = Image.effect_noise((1240, 1750), 30).convert("RGB")
+    picture = io.BytesIO()
+    Image.blend(Image.new("RGB", noise.size, "white"), noise, 0.15).save(picture, "JPEG", quality=95)
+    with pymupdf.open() as document:
+        for number in range(1, pages + 1):
+            page = document.new_page()
+            page.insert_image(page.rect, stream=picture.getvalue())
+            page.insert_text((72, 100), f"PAGE{number}", fontsize=30, render_mode=3)
+        for xref in range(1, document.xref_length()):
+            if document.xref_get_key(xref, "Subtype")[1] == "/Image":
+                document.xref_set_key(xref, "ColorSpace", "/DeviceRGB")
+        if signed:
+            widget = pymupdf.Widget()
+            widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+            widget.field_name = "sig"
+            widget.rect = pymupdf.Rect(72, 150, 300, 180)
+            field = document[0].add_widget(widget).xref
+            document.xref_set_key(field, "FT", "/Sig")
+            value = document.get_new_xref()
+            document.update_object(value, "<</Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached"
+                                   " /ByteRange [0 10 20 10] /Contents <3000>>>")
+            document.xref_set_key(field, "V", f"{value} 0 R")
+            document.xref_set_key(document.pdf_catalog(), "AcroForm/SigFlags", "3")
+        document.save(path, garbage=3, deflate=True)
+
+
+def shrink_click(page):
+    page.evaluate("() => { window.__saved = null; window.__calls = []; window.__alerts = []; window.__removed = false; }")
+    page.click("#secondaryToolbarToggleButton")
+    page.click("#pdfstampSecondaryShrink")
+    page.wait_for_function("() => document.querySelector('#pdfstampConfirmDialog') || window.__alerts.length", timeout=90000)
+
+
+def shrink_save(page):
+    """按「縮小檔案」並另存；回傳寫出的內容，沒寫出為 None。"""
+    shrink_click(page)
+    if page.locator("#pdfstampConfirmDialog").count():
+        expire_activation(page)
+        page.click("#pdfstampConfirmOk")
+        page.wait_for_function("() => window.__saved || window.__alerts.length || window.__removed", timeout=90000)
+    page.wait_for_timeout(500)
+    saved = page.evaluate("window.__saved")
+    return base64.b64decode(saved) if saved else None
+
+
+def pdf_image(size, data, extra=b""):
+    return stream(data, b"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8"
+                  % (size, size) + extra)
+
+
+def page_picture(index, size=300):
+    """低對比雜訊（重壓後會變小）加上每頁位置不同的色塊與彩色細字（彩色掃描件）。"""
+    base = Image.frombytes("RGB", (size, size), bytes(180 + b % 60 for b in random.Random(index).randbytes(size * size * 3)))
+    draw = ImageDraw.Draw(base)
+    draw.rectangle((20 + 90 * index, 20, 90 + 90 * index, 200), fill=(30, 40, 120))
+    for row in range(210, 290, 12):
+        draw.text((10, row), "RED BLUE 0123456789 " * 3, fill=(200, 0, 0) if row % 24 else (0, 0, 220))
+    return base.tobytes()
+
+
+def make_split_pdf(path, lead):
+    """xref 指到的頁序是 A、B、C；startxref 指錯，尾端另附倒序的 Pages。lead 是它前面只有 qpdf 當空白的位元組：
+    兩邊修復出不同的頁序（pdf.js 看到 A、B、C，qpdf 看到 C、B、A）。三頁文字相同，只能靠畫面分辨。"""
+    objects = {1: b"<</Type /Catalog /Pages 2 0 R>>", 2: b"<</Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3>>",
+               9: b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>"}
+    for i in range(3):
+        objects[3 + i] = (b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents %d 0 R /Resources "
+                          b"<</Font <</F1 9 0 R>> /XObject <</Im %d 0 R>>>>>>" % (10 + i, 20 + i))
+        objects[10 + i] = stream(b"BT /F1 30 Tf 30 350 Td (SAME) Tj ET q 200 0 0 200 50 50 cm /Im Do Q")
+        objects[20 + i] = pdf_image(300, page_picture(i))
+    write_pdf(path, objects)
+    head, _, tail = path.read_bytes().rpartition(b"startxref\n")
+    reverse = lead + b"2 0 obj\n<</Type /Pages /Kids [5 0 R 4 0 R 3 0 R] /Count 3>>\nendobj\n"
+    path.write_bytes(head + reverse + b"startxref\n%d\n%%%%EOF\n" % (int(tail.split()[0]) + 7))
+
+
+def make_colorkey_pdf(path):
+    """綠底上疊一張洋紅色鍵透明的圖（/Mask 陣列）；另有一張一般影像讓整份能變小。"""
+    data = bytearray(page_picture(0))
+    for y in range(300):
+        for x in range(300):
+            if (x // 10 + y // 10) % 2:
+                data[(y * 300 + x) * 3:(y * 300 + x) * 3 + 3] = b"\xff\x00\xff"
+    write_pdf(path, {
+        1: b"<</Type /Catalog /Pages 2 0 R>>", 2: b"<</Type /Pages /Kids [3 0 R] /Count 1>>",
+        3: b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 4 0 R /Resources <</Font <</F1 7 0 R>>"
+           b" /XObject <</Im 5 0 R /Big 6 0 R>>>>>>",
+        4: stream(b"0 0.6 0 rg 0 0 400 400 re f BT /F1 24 Tf 0 g 50 370 Td (MARKER) Tj ET"
+                  b" q 300 0 0 300 50 50 cm /Im Do Q q 40 0 0 40 0 0 cm /Big Do Q"),
+        5: pdf_image(300, bytes(data), b" /Mask [250 255 0 5 250 255]"),
+        6: pdf_image(600, page_picture(1, 600)),
+        7: b"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>"})
+
+
+def shrink_tests(pw, work):
+    SHOTS.mkdir(exist_ok=True)
+    folder = work / "縮小"
+    folder.mkdir()
+    seal = folder / "假章.png"
+    make_seal(seal)
+    context = launch(pw, str(work / "profile-shrink"))
+    allow_file_access(context)
+    message = lambda page, key: page.evaluate("k => chrome.i18n.getMessage(k)", key)
+
+    def open_new(name, maker, **options):
+        (folder / name).mkdir()
+        pdf = folder / name / "文件.pdf"
+        maker(pdf, **options)
+        page = open_pdf(context, pdf)
+        page.wait_for_timeout(800)
+        return pdf, page
+
+    pdf, page = open_new("掃描", make_scan_pdf)
+    before = pdf.read_bytes()
+    data = shrink_save(page)
+    name = page.evaluate("window.__calls[0]?.name")
+    text = ""
+    if data:
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            text = document[0].get_text().strip()
+    check("縮小：JPEG 掃描頁另存後變小、文字層仍可抽、原檔不動",
+          bool(data) and len(data) < len(before) * 0.6 and text == "PAGE1" and pdf.read_bytes() == before
+          and name == f"文件{message(page, 'shrinkSuffix')}.pdf", f"{len(before)} {data and len(data)} {text!r} {name}")
+    page.close()
+
+    pdf, page = open_new("純文字", make_numbered_pdf)
+    data = shrink_save(page)
+    alerts, calls = page.evaluate("[window.__alerts, window.__calls.length]")
+    check("縮小：純文字檔回報縮不了、不開存檔視窗",
+          data is None and calls == 0 and alerts == [message(page, "shrinkNoGain")], f"{alerts} {calls}")
+    page.close()
+
+    pdf, page = open_new("章與刪頁", make_scan_pdf, pages=3)
+    before = pdf.read_bytes()
+    page.evaluate("PDFViewerApplication.page = 3")
+    page.wait_for_timeout(800)
+    add_signature(page, seal)
+    select_pages(page, 1)
+    manage_pages(page, "Delete", 2)
+    page.evaluate("PDFViewerApplication.viewsManager.close()")
+    data = shrink_save(page)
+    order = page_order(data) if data else None
+    check("縮小：含未存的章與刪頁，頁序與章正確、原檔不動",
+          bool(data) and [name for name, _ in order] == ["PAGE2", "PAGE3"] and len(data) < len(before)
+          and pdf.read_bytes() == before, str(order))
+    if data:
+        with pymupdf.open(stream=data, filetype="pdf") as document:
+            check("縮小：章在原本那一頁", [len(list(p.annots())) for p in document] == [0, 1],
+                  str([len(list(p.annots())) for p in document]))
+    page.close()
+
+    pdf, page = open_new("插入大圖", make_numbered_pdf)
+    big = folder / "大圖.pdf"
+    make_scan_pdf(big)
+    before = pdf.read_bytes()
+    with page.expect_file_chooser() as chooser:
+        page.click("#pdfstampPhoto")
+    chooser.value.set_files(str(big))
+    page.wait_for_function("() => PDFViewerApplication.pdfDocument?.numPages === 6", timeout=60000)
+    page.wait_for_timeout(800)
+    current = page.evaluate("async () => (await PDFViewerApplication.pdfDocument.getData()).length")
+    shrink_click(page)
+    dialog = page.locator("#pdfstampConfirmDialog")
+    asked, data = "", None
+    if dialog.count():
+        asked = dialog.inner_text()
+        expire_activation(page)
+        page.click("#pdfstampConfirmOk")
+        page.wait_for_function("() => window.__saved || window.__alerts.length || window.__removed", timeout=90000)
+        page.wait_for_timeout(500)
+        saved = page.evaluate("window.__saved")
+        data = base64.b64decode(saved) if saved else None
+    shown = f"{current / 1e6:.1f} MB" if current >= 1e6 else f"{-(-current // 1000)} KB"
+    check("縮小：插入含大圖的頁後以目前內容為基準、寫出變小、原檔不動",
+          bool(data) and len(before) < len(data) < current and shown in asked and pdf.read_bytes() == before,
+          f"{len(before)} {current} {data and len(data)} {asked!r} {page.evaluate('window.__alerts')}")
+    page.close()
+
+    pdf, page = open_new("簽章", make_scan_pdf, signed=True)
+    asked = []
+    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    page.evaluate("() => { window.__calls = []; window.__alerts = []; }")
+    page.click("#secondaryToolbarToggleButton")
+    page.click("#pdfstampSecondaryShrink")
+    page.wait_for_timeout(2000)
+    check("縮小：簽章文件先確認，取消就不處理",
+          asked == [message(page, "shrinkSigned")] and page.evaluate("window.__calls.length") == 0
+          and page.locator("dialog[open]").count() == 0, str(asked))
+    page.close()
+
+    pdf = folder / "加密.pdf"
+    with pymupdf.open() as document:
+        document.new_page().insert_text((72, 100), "LOCKED", fontsize=30)
+        document.save(pdf, encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="")
+    page = open_pdf(context, pdf)
+    shrink_click(page)
+    alerts = page.evaluate("window.__alerts")
+    check("縮小：加密檔拒絕", alerts == [message(page, "shrinkEncrypted")], str(alerts))
+    page.close()
+
+    for label, lead in (("換頁字元", b"\x0c"), ("直接附在尾端", b"")):
+        pdf, page = open_new(f"壞 xref {label}", make_split_pdf, lead=lead)
+        before = pdf.read_bytes()
+        with pymupdf.open(stream=before, filetype="pdf") as document:
+            repaired = [p.get_images()[0][0] for p in document]
+        data = shrink_save(page)
+        alerts, calls = page.evaluate("[window.__alerts, window.__calls.length]")
+        check(f"縮小：壞 xref（{label}）修復後頁序和畫面不同，不寫檔",
+              repaired == sorted(repaired, reverse=True) and data is None and calls == 0
+              and alerts == [message(page, "shrinkMismatch")] and pdf.read_bytes() == before, f"{repaired} {alerts} {calls}")
+        call, data = encrypt_click(page)
+        alerts = page.evaluate("window.__alerts")
+        check(f"加密另存：壞 xref（{label}）修復後頁序和畫面不同，不寫檔、刪空檔",
+              data is None and page.evaluate("window.__removed") and len(alerts) == 1 and "E5 mismatch:content" in alerts[0],
+              str(alerts))
+        page.close()
+
+    pdf, page = open_new("色鍵", make_colorkey_pdf)
+    data = shrink_save(page)
+    alerts, calls = page.evaluate("[window.__alerts, window.__calls.length]")
+    check("縮小：色鍵透明影像會被重壓變樣，整份回報縮不了",
+          data is None and calls == 0 and alerts == [message(page, "shrinkNoGain")], f"{alerts} {calls}")
+    page.close()
+
+    pdf, page = open_new("彩色細字", make_split_pdf, lead=b"x ")  # 兩邊都忽略附加物件：照常寫出
+    data = shrink_save(page)
+    check("縮小：彩色細字掃描頁通過畫面比對、寫出", bool(data) and len(data) < len(pdf.read_bytes()),
+          str(page.evaluate("window.__alerts")))
+    page.close()
+
+    for theme, label in ((1, "淺色"), (2, "深色")):
+        with viewer_theme(context, theme):
+            pdf, page = open_new(f"外觀{theme}", make_scan_pdf)
+            for width in (1280, 600):
+                page.set_viewport_size({"width": width, "height": 720})
+                page.wait_for_timeout(500)
+                page.click("#secondaryToolbarToggleButton")
+                page.wait_for_timeout(300)
+                page.screenshot(path=SHOTS / f"shrink-{label}-選單-{width}.png")
+                page.click("#secondaryToolbarToggleButton")
+            page.set_viewport_size({"width": 1280, "height": 720})
+            shrink_click(page)
+            page.wait_for_timeout(600)  # 對話框淡入完再截圖
+            page.screenshot(path=SHOTS / f"shrink-{label}-確認.png")
+            page.click("#pdfstampConfirmCancel")
+            check(f"縮小（{label}）：取消不寫檔", page.evaluate("window.__calls.length") == 0)
+            page.close()
+    context.close()
+
+
 def main(work):
     """循序跑完全部群組（--serial）。"""
     SHOTS.mkdir(exist_ok=True)
     with sync_playwright() as pw:
         main_flow(pw, work)
-        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "signature-persist", "scan", "cjk", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
+        run_groups(pw, work, ["source", "encrypt", "overwrite", "ink", "cleanup", "update", "access", "menus", "signature-persist", "scan", "cjk", "pages", "prune", "redact", "shrink", "cold_starts", "language-en", "language-ja", "language-zh", "language-mixed"])
     print_timings()
     print(f"結果：{sum(results)}/{len(results)} PASS")
     return 0 if all(results) else 1
 
 
 GROUP_FUNCTIONS = {
-    "scan": scan_tests, "cjk": cjk_tests,
+    "scan": scan_tests, "cjk": cjk_tests, "pages": pages_tests, "prune": prune_tests, "redact": redact_tests, "shrink": shrink_tests,
     "source": source_tests, "encrypt": encrypt_tests, "overwrite": overwrite_group, "ink": ink_tests,
     "cleanup": cleanup_tests, "update": update_tests, "access": file_access_tests,
     "menus": menu_tests, "signature-persist": persist_tests,
@@ -4972,11 +6636,11 @@ COLD_STARTS = 5  # 預設流程的冷啟動次數；--cold-starts N 可拉高（
 PARALLEL_GROUPS = [
     ["encrypt", "overwrite"], ["main"], ["cold_starts"], ["source"],
     ["signature-persist"],
-    ["ink", "scan", "cjk", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
+    ["ink", "scan", "cjk", "pages", "prune", "redact", "shrink", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
 ]
 if sys.platform.startswith("linux"):  # Linux（8 核 podman）：最長的行程決定總時間，signature-persist 拆三份
     PARALLEL_GROUPS = [
-        ["main"], ["encrypt"], ["overwrite", "ink"], ["source", "cjk"], ["scan", "cold_starts"],
+        ["main"], ["encrypt"], ["overwrite", "ink"], ["source", "cjk", "pages", "prune", "redact", "shrink"], ["scan", "cold_starts"],
         ["menus", "cleanup", "update", "access", "language-en", "language-ja", "language-zh", "language-mixed"],
         ["signature-persist:0"], ["signature-persist:1"], ["signature-persist:2"],
     ]
@@ -4984,7 +6648,7 @@ if sys.platform == "win32":  # Windows（Edge）：5 個行程，各組耗時接
     PARALLEL_GROUPS = [
         ["encrypt"], ["main"], ["overwrite", "source"], ["cold_starts", "ink"],
         ["signature-persist"],
-        ["scan", "cjk", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
+        ["scan", "cjk", "pages", "prune", "redact", "shrink", "cleanup", "update", "access", "menus", "language-en", "language-ja", "language-zh", "language-mixed"],
     ]
 
 

@@ -2,6 +2,7 @@
 // 沒有文件時照片就是新的 PDF、PDF 直接開啟；已有文件時插在目前頁之後（走 app.onSaveAndLoad，不開 enableMerge 的介面）。
 
 import { getDocument } from "pdfjs-lib";
+import { currentBytes, pagesKey } from "./pdfstamp_save.js";
 import { detectQuad, flatten, inset, isConvex, isWhole, order, place, plan, rotateQuad, scanBase, toPdf, warp } from "./scan_core.js";
 
 const t = key => chrome.i18n.getMessage(key);
@@ -328,11 +329,12 @@ async function insertPage(app, data, close) {
   app.pdfViewer._layerProperties.annotationEditorUIManager?.endCurrentEditing();
   const disk = pdfDocument._pdfStampDisk ?? (await pdfDocument.getData());
   // null＝沿用目前文件；有未存內容時改用寫好的位元組（此時 annotationStorage 不會再套一次）。
-  const base = pdfDocument.annotationStorage.size > 0 ? await pdfDocument.saveDocument() : null;
+  const changed = pdfDocument.annotationStorage.size > 0 || pagesKey(pdfDocument);
+  const base = changed ? await currentBytes(pdfDocument) : null;
   const page = app.page;
   const abort = new AbortController();
   app.eventBus.on("pagesinit", () => (app.page = page + 1), { once: true, signal: abort.signal });
-  app._yjKeepSidebar = pdfDocument.numPages > 1; // 單頁變多頁才自動開縮圖窗格（patch.py）
+  app._yjKeepSidebar = pdfDocument.pagesMapper.pagesNumber > 1; // 單頁變多頁才自動開縮圖窗格（patch.py）
   await app.onSaveAndLoad({
     data: { pageInfos: [{ document: base }, { document: data, insertAfter: page - 1, yjUntrusted: true }] },
   });
@@ -460,7 +462,7 @@ function pdfStampBindPhoto(app, blank) {
   if (!blank) {
     return;
   }
-  const locked = ["printButton", "downloadButton", "secondaryPrint", "secondaryDownload", "pdfstampEncrypt", "pdfstampSecondaryEncrypt"]
+  const locked = ["pdfstampRedact", "pdfstampSecondaryRedact", "printButton", "downloadButton", "secondaryPrint", "secondaryDownload", "pdfstampEncrypt", "pdfstampSecondaryEncrypt"]
     .map(id => document.getElementById(id));
   locked.forEach(control => (control.disabled = true));
 

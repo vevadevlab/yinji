@@ -176,6 +176,37 @@ async function restoreFile(handle, pdfDocument) {
   }
 }
 
+// 頁面被刪除、重排、貼上後的現況；沒動過（含還原回原狀）是空字串。
+function pagesKey(pdfDocument) {
+  const mapping = pdfDocument.pagesMapper.getMapping();
+  if (!mapping || (mapping.length === pdfDocument.numPages && mapping.every((id, i) => id === i + 1))) {
+    return "";
+  }
+  return mapping.join(",");
+}
+
+// 目前看到的文件（頁面順序、章、表單值）的位元組。saveDocument 與 getData 都不理會頁面變動，改過頁面要走 extractPages。
+async function currentBytes(pdfDocument) {
+  if (pagesKey(pdfDocument)) {
+    const { pageInfos, copyLevels } = pdfDocument.pagesMapper.getPageMappingForSaving();
+    const data = await pdfDocument.extractPages(pageInfos, copyLevels);
+    if (!data) {
+      throw new Error(chrome.i18n.getMessage("pagesSaveFailed"));
+    }
+    return data;
+  }
+  return pdfDocument.annotationStorage.size > 0 ? pdfDocument.saveDocument() : pdfDocument.getData();
+}
+
+// 改過頁面的簽章文件，寫出前先問（簽章會失效）。
+async function confirmPages(pdfDocument) {
+  if (!pagesKey(pdfDocument)) {
+    return true;
+  }
+  const { info } = await pdfDocument.getMetadata();
+  return !info.IsSignaturesPresent || window.confirm(chrome.i18n.getMessage("pagesSigned"));
+}
+
 async function pdfStampSave(app) {
   const { pdfDocument } = app;
   const { annotationStorage } = pdfDocument;
@@ -187,14 +218,18 @@ async function pdfStampSave(app) {
 
   app._saveInProgress = true;
   try {
+    // 取消簽章確認就什麼都不做；按「確定」本身是新的手勢，之後仍開得了存檔視窗。
+    if (pagesKey(pdfDocument) && !(await confirmPages(pdfDocument))) {
+      return;
+    }
     // 必須在任何 await 之前呼叫，保住使用者手勢。
     handle = await pickFile(filename, folderFiles.get(folderOf(source)), source);
     // 選定當下瀏覽器就把該檔清空了：寫入成功前一律視為未存。
     app._pdfStampSavedHash = null;
     await app.pdfScriptingManager.dispatchWillSave();
     const { hash } = annotationStorage.serializable;
-    // 沒有章與表單值時（例如只加了照片頁）直接取目前文件的位元組。
-    const data = await (annotationStorage.size > 0 ? pdfDocument.saveDocument() : pdfDocument.getData());
+    const pages = pagesKey(pdfDocument);
+    const data = await currentBytes(pdfDocument);
     writable = await handle.createWritable();
     await writable.write(data);
     await writable.close();
@@ -210,6 +245,7 @@ async function pdfStampSave(app) {
     rememberFolderFile(source, handle);
     annotationStorage.resetModified();
     app._pdfStampSavedHash = hash;
+    app._yjSavedPages = pages;
     delete app._mergedDocumentNeedsSaving;
     watchEdits(app);
     await app.pdfScriptingManager.dispatchDidSave();
@@ -232,6 +268,9 @@ async function pdfStampSave(app) {
 }
 
 export {
+  confirmPages,
+  currentBytes,
+  pagesKey,
   isSameName,
   isWrittenTo,
   loadFolderFile,

@@ -15,7 +15,7 @@ Mozilla PDF.js Yinji modified (Apache License 2.0, section 4(b)).
 
 3. Files of PDF.js that Yinji modified (done by patch.py in the source repository)
    Apache License 2.0 files:
-   - src/core/annotation.js, src/core/editor/pdf_editor.js, src/core/worker.js, src/display/editor/stamp.js, src/display/editor/tools.js
+   - src/core/annotation.js, src/core/editor/pdf_editor.js, src/core/worker.js, src/display/annotation_layer.js, src/display/editor/stamp.js, src/display/editor/tools.js
    - web/app.js, web/app_options.js, web/chromecom.js, web/pdf_viewer.js, web/signature_manager.js, web/toolbar.js,
      web/ui_utils.js
      (these are built into content/web/viewer.mjs and content/build/*.mjs of this package;
@@ -39,10 +39,13 @@ Mozilla PDF.js Yinji modified (Apache License 2.0, section 4(b)).
    - Viewer: pdfstamp_signature.js, pdfstamp_signature_storage.js, pdfstamp_save.js, pdfstamp_encrypt.js,
      pdfstamp_security.js, yinji_name.js, yinji_ui.js (toolbar and signature panel); pdfstamp_photo.js,
      scan_core.js, edge_detect.js ("Insert pages / Open"); qpdf_worker.js;
+     yinji_redact.js (redaction), yinji_shrink.js (reduce file size), yinji_same.js (compares written files
+     with what is on screen); images/pdfstamp-redact.svg, images/pdfstamp-shrink.svg;
      images/pdfstamp-encrypt.svg, images/pdfstamp-lock.svg, images/pdfstamp-photo.svg;
-     the rules of viewer_theme.css and pdfstamp_photo.css (appended to viewer.css)
+     the rules of viewer_theme.css, pdfstamp_photo.css and yinji_redact.css (appended to viewer.css)
    - Built into content/build/pdf.worker.mjs: yinji_text_image.js (appearance images for text the PDF font
-     cannot encode), yinji_untrusted.js (drops active content from an inserted PDF)
+     cannot encode), yinji_untrusted.js (drops active content from an inserted PDF), yinji_prune.js
+     (keeps content and resources of omitted pages out of the written file)
    - Extension: pdfstamp_background.js, handle_db.js, options page files (options.css, pdfstamp.js, i18n.js,
      status.js, signatures.js, signature_storage.js), _locales/*
 

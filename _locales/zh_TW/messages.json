@@ -3,7 +3,7 @@
   "message": "印記 Yinji：PDF 蓋章、簽名與加密"
  },
  "appDescription": {
-  "message": "在瀏覽器裡為 PDF 蓋章、簽名並存回原檔；紙本的照片可拉平成 PDF 頁面，也能另存成 AES-256 加密、僅可列印的檔案。全程在你的電腦上處理，不上傳。"
+  "message": "在瀏覽器裡為 PDF 蓋章、簽名並存回原檔，也能整理頁面、打馬賽克、縮小檔案，把紙本照片變成 PDF 頁面，或另存成 AES-256 加密、僅可列印的檔案。全程在你的電腦上處理，不上傳。"
  },
  "optionsTitle": {
   "message": "印記 選項"
@@ -442,6 +442,84 @@
  },
  "photoEncrypted": {
   "message": "這份 PDF 有加密，不能插入頁面（合併後會失去加密）。"
+ },
+ "pagesSaveFailed": {
+  "message": "無法儲存頁面，請重新整理頁面後再試一次。"
+ },
+ "pagesSigned": {
+  "message": "這份 PDF 有數位簽章，改過頁面後簽章會失效。要繼續嗎？"
+ },
+ "redactButton": {
+  "message": "打馬賽克"
+ },
+ "redactHint": {
+  "message": "在頁面上拖曳，框出要打馬賽克的地方"
+ },
+ "redactSave": {
+  "message": "另存馬賽克檔"
+ },
+ "redactRemove": {
+  "message": "移除這個框"
+ },
+ "redactSuffix": {
+  "message": "-馬賽克"
+ },
+ "redactConfirm": {
+  "message": "整份文件的每一頁都會重畫成圖片，文字不能再選取或搜尋，另存成新檔。書籤、附件、連結與文件屬性不會保留。沒框到的地方照樣看得到，請逐頁確認。"
+ },
+ "redactSigned": {
+  "message": "這份 PDF 有數位簽章，打馬賽克後簽章會失效。"
+ },
+ "redactEncrypted": {
+  "message": "這份 PDF 有加密，不能打馬賽克。"
+ },
+ "redactUnsupported": {
+  "message": "這份 PDF 無法打馬賽克，沒有輸出檔案。"
+ },
+ "redactFields": {
+  "message": "這份 PDF 的表單欄位沒辦法照畫面上看到的樣子重畫，沒有輸出檔案。"
+ },
+ "shrinkButton": {
+  "message": "縮小檔案"
+ },
+ "shrinkSuffix": {
+  "message": "-縮小"
+ },
+ "shrinkResult": {
+  "message": "可以從 $1 縮到 $2。圖片畫質會略降，原檔不變。"
+ },
+ "shrinkSave": {
+  "message": "另存縮小檔"
+ },
+ "shrinkNoGain": {
+  "message": "這份縮不了，沒有輸出檔案。"
+ },
+ "shrinkSigned": {
+  "message": "這份 PDF 有數位簽章，縮小後簽章會失效。要繼續嗎？"
+ },
+ "shrinkEncrypted": {
+  "message": "這份 PDF 有加密，不能縮小。"
+ },
+ "shrinkMismatch": {
+  "message": "縮小後的內容和畫面上不一致（檔案結構可能有問題），沒有輸出檔案。"
+ },
+ "shrinkFailed": {
+  "message": "縮小失敗，沒有輸出檔案。"
+ },
+ "redactHidden": {
+  "message": "馬賽克沒有完整蓋住框住的地方，沒有輸出檔案。"
+ },
+ "redactTextElsewhere": {
+  "message": "框住的文字在第 $1 頁也找得到，沒框到的地方不會打馬賽克。"
+ },
+ "redactFailed": {
+  "message": "打馬賽克失敗，沒有輸出檔案。"
+ },
+ "redactSameName": {
+  "message": "請另存成不同的檔名，原檔沒有改動。"
+ },
+ "redactLeftover": {
+  "message": "瀏覽器無法自動刪除已建立的空檔案「$1」，請自行刪除。"
  },
  "photoSigned": {
   "message": "這份 PDF 有數位簽章，插入頁面後簽章會失效。要繼續嗎？"

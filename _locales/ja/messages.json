@@ -3,7 +3,7 @@
   "message": "Yinji 印記：PDF 押印・署名・暗号化"
  },
  "appDescription": {
-  "message": "ブラウザーで PDF に押印・署名して上書き保存。紙の写真を補正して PDF のページにでき、印刷のみ許可する AES-256 暗号化 PDF としても保存できます。処理はすべて端末内で行います。"
+  "message": "ブラウザーで PDF に押印・署名して上書き保存。ページの整理、モザイク、圧縮、紙の写真の PDF 化もでき、印刷のみ許可する AES-256 暗号化 PDF としても保存できます。処理はすべて端末内で行います。"
  },
  "optionsTitle": {
   "message": "Yinji のオプション"
@@ -442,6 +442,84 @@
  },
  "photoEncrypted": {
   "message": "この PDF は暗号化されているため、ページを挿入できません（結合すると暗号化が失われます）。"
+ },
+ "pagesSaveFailed": {
+  "message": "ページを保存できません。ページを再読み込みしてもう一度お試しください。"
+ },
+ "pagesSigned": {
+  "message": "この PDF には電子署名があります。ページを変更すると署名は無効になります。続行しますか？"
+ },
+ "redactButton": {
+  "message": "モザイク"
+ },
+ "redactHint": {
+  "message": "ページ上をドラッグしてモザイクをかける範囲を囲みます"
+ },
+ "redactSave": {
+  "message": "モザイクをかけて別名保存"
+ },
+ "redactRemove": {
+  "message": "この枠を削除"
+ },
+ "redactSuffix": {
+  "message": "-モザイク"
+ },
+ "redactConfirm": {
+  "message": "文書のすべてのページが画像として描き直され、文字の選択や検索はできなくなります。新しいファイルとして保存し、しおり、添付ファイル、リンク、文書のプロパティは残りません。囲んでいない箇所はそのまま見えます。各ページを確認してください。"
+ },
+ "redactSigned": {
+  "message": "この PDF には電子署名があります。モザイクをかけると署名は無効になります。"
+ },
+ "redactEncrypted": {
+  "message": "この PDF は暗号化されているため、モザイクをかけられません。"
+ },
+ "redactUnsupported": {
+  "message": "この PDF にはモザイクをかけられません。ファイルは出力していません。"
+ },
+ "redactFields": {
+  "message": "この PDF のフォーム欄は画面の表示どおりに描き直せないため、ファイルを出力しませんでした。"
+ },
+ "shrinkButton": {
+  "message": "PDF を圧縮"
+ },
+ "shrinkSuffix": {
+  "message": "-圧縮"
+ },
+ "shrinkResult": {
+  "message": "$1 から $2 に小さくできます。画質は少し下がりますが、元のファイルは変わりません。"
+ },
+ "shrinkSave": {
+  "message": "圧縮して別名保存"
+ },
+ "shrinkNoGain": {
+  "message": "このファイルはこれ以上小さくできないため、出力しませんでした。"
+ },
+ "shrinkSigned": {
+  "message": "この PDF には電子署名があります。圧縮すると署名は無効になります。続行しますか？"
+ },
+ "shrinkEncrypted": {
+  "message": "この PDF は暗号化されているため、圧縮できません。"
+ },
+ "shrinkMismatch": {
+  "message": "縮小後の内容が画面の表示と一致しないため（ファイルが壊れている可能性があります）、保存しませんでした。"
+ },
+ "shrinkFailed": {
+  "message": "圧縮に失敗しました。ファイルは出力していません。"
+ },
+ "redactHidden": {
+  "message": "囲んだ箇所がモザイクで完全に覆われなかったため、ファイルを出力しませんでした。"
+ },
+ "redactTextElsewhere": {
+  "message": "囲んだ文字は $1 ページにもあります。囲んでいない箇所にはモザイクがかかりません。"
+ },
+ "redactFailed": {
+  "message": "モザイク処理に失敗しました。ファイルは出力していません。"
+ },
+ "redactSameName": {
+  "message": "別のファイル名で保存してください。元のファイルは変更していません。"
+ },
+ "redactLeftover": {
+  "message": "作成された空のファイル「$1」をブラウザーが削除できませんでした。手動で削除してください。"
  },
  "photoSigned": {
   "message": "この PDF には電子署名があります。ページを挿入すると署名は無効になります。続行しますか？"

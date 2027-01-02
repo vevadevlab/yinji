@@ -3,7 +3,11 @@
 // 注意：JS 字串無法清零，下面的 fill("") 只清掉參數陣列的副本，密碼字串本身要等垃圾回收。
 
 import { outputName } from "./yinji_name.js";
+import { matchesView } from "./yinji_same.js";
 import {
+  confirmPages,
+  currentBytes,
+  pagesKey,
   isSameName,
   isWrittenTo,
   loadFolderFile,
@@ -259,6 +263,21 @@ async function removeFile(handle) {
   }
 }
 
+// 長時間處理中的對話框（加密另存、縮小檔案）：擋住操作，Esc 不關。
+function busyDialog() {
+  const dialog = Object.assign(document.createElement("dialog"), { id: "pdfstampBusy", textContent: t("photoProcessing") });
+  dialog.addEventListener("cancel", event => event.preventDefault());
+  dialog.addEventListener("keydown", event => {
+    event.stopPropagation();
+    if ((event.metaKey || event.ctrlKey) && ["s", "p"].includes(event.key.toLowerCase())) {
+      event.preventDefault(); // 否則會開瀏覽器自己的「儲存網頁」「列印」
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
 async function pdfStampEncryptSave(app) {
   if (app._saveInProgress || !app.pdfDocument) {
     return;
@@ -273,10 +292,15 @@ async function pdfStampEncryptSave(app) {
   const source = app._downloadUrl;
   let handle = null;
   let writable = null;
+  let busy = null;
+  let intact = false; // 選到原檔：原內容已寫回，之後還沒被取代
   let userPassword = "";
   let previousHash; // 選到原檔前的已存狀態
   app._saveInProgress = true;
   try {
+    if (pagesKey(pdfDocument) && !(await confirmPages(pdfDocument))) {
+      return;
+    }
     if (openMode === "prompt") {
       const { yinjiOwnerPassword } = await inStage("E2", () => chrome.storage.local.get("yinjiOwnerPassword"));
       const entered = await askPassword(yinjiOwnerPassword);
@@ -291,6 +315,14 @@ async function pdfStampEncryptSave(app) {
       previousHash = app._pdfStampSavedHash;
       app._pdfStampSavedHash = null; // 選定當下原檔就被清空：寫入成功前一律視為未存
     }
+    busy = busyDialog(); // 逐頁比對在長文件要一段時間
+    // 選到原檔：先把原內容寫回去，之後比對、加密期間磁碟上是完整的（最後的寫入到 close 才取代檔案）。
+    if (isSameName(handle.name, filename)) {
+      intact = await restoreFile(handle, pdfDocument);
+      if (!intact) {
+        throw stageError("E7", "RestoreFailed");
+      }
+    }
     const stored = await inStage("E2", () => chrome.storage.local.get(["yinjiOpenPassword", "yinjiOwnerPassword"]));
     if (openMode === "fixed") {
       userPassword = (stored.yinjiOpenPassword ?? "").normalize("NFKC");
@@ -298,10 +330,24 @@ async function pdfStampEncryptSave(app) {
         throw Object.assign(new Error("fixed"), { noFixed: true });
       }
     }
-    const pages = pdfDocument.numPages;
+    const pages = pdfDocument.pagesMapper.pagesNumber;
+    const order = pagesKey(pdfDocument);
     const { hash } = pdfDocument.annotationStorage.serializable; // 寫出的是這一版；之後的改動仍算未存
-    // 沒有章與表單值時（例如剛併入照片頁）直接取目前文件的位元組。
-    const data = await inStage("E3", () => (pdfDocument.annotationStorage.size > 0 ? pdfDocument.saveDocument() : pdfDocument.getData()));
+    const edited = !!(order || pdfDocument.annotationStorage.size);
+    const data = await inStage("E3", () => currentBytes(pdfDocument));
+    // 先讓 qpdf 原樣重寫一次（壞檔在這裡修復），確認和畫面一致，之後壓平與加密都以這份為準。
+    const clean = await inStage("E4", async () => {
+      const result = await runQpdf(data, ["/in.pdf", "--", "/out.pdf"]);
+      if (result.code !== 0 || !result.out) {
+        throw stageError("E4", `exit-${result.code}${result.out ? "" : "-no-output"}`);
+      }
+      return result.out;
+    });
+    await inStage("E5", async () => {
+      if (!(await matchesView(pdfDocument, edited, data, clean))) {
+        throw stageError("E5", "mismatch:content");
+      }
+    });
     const args = [
       "/in.pdf",
       "--flatten-annotations=print",
@@ -320,7 +366,7 @@ async function pdfStampEncryptSave(app) {
       "/out.pdf",
     ];
     const encrypted = await inStage("E4", async () => {
-      const result = await runQpdf(data, args);
+      const result = await runQpdf(clean, args);
       args.fill(""); // 只清掉參數陣列的副本；密碼字串本身無法清零
       if (result.code !== 0 || !result.out) {
         throw stageError("E4", `exit-${result.code}${result.out ? "" : "-no-output"}`);
@@ -331,8 +377,10 @@ async function pdfStampEncryptSave(app) {
     writable = await inStage("E7", () => handle.createWritable());
     await inStage("E8", () => writable.write(encrypted));
     await inStage("E9", () => writable.close());
+    intact = false;
     if (isSameName(handle.name, filename)) {
       // file: 文件要重讀確認：同名檔可能在別的資料夾。
+      busy.remove();
       const local = source.startsWith("file:");
       if (local && !(await isWrittenTo(source, encrypted))) {
         app._pdfStampSavedHash = previousHash; // 原檔沒改
@@ -342,6 +390,7 @@ async function pdfStampEncryptSave(app) {
       }
       pdfDocument._pdfStampDisk = encrypted;
       app._pdfStampSavedHash = hash; // 原檔已含章（加密版）
+      app._yjSavedPages = order;
       rememberFolderFile(source, handle);
       watchEdits(app);
       app.setTitle();
@@ -351,9 +400,11 @@ async function pdfStampEncryptSave(app) {
       return; // 使用者取消存檔視窗：什麼都不做。
     }
     await writable?.abort().catch(() => {});
+    busy?.remove();
     // 選到原檔：不能刪，寫回原內容。其他檔名：刪掉，不留空檔。
     const original = handle !== null && isSameName(handle.name, filename);
-    const restored = original && (await restoreFile(handle, pdfDocument));
+    // 先前已寫回、之後沒被取代（寫入串流要到 close 成功才換掉檔案）：這次寫不回去也還是完整的。
+    const restored = original && ((await restoreFile(handle, pdfDocument)) || intact);
     if (original) {
       if (restored) {
         app._pdfStampSavedHash = previousHash; // 原檔寫回了：回到選定前的狀態（沒救回來維持未存）
@@ -371,6 +422,7 @@ async function pdfStampEncryptSave(app) {
           : t("encryptFailed") + code;
     window.alert(message);
   } finally {
+    busy?.remove();
     userPassword = "";
     app._saveInProgress = false;
   }
@@ -395,4 +447,4 @@ function pdfStampBindEncrypt(app) {
   }
 }
 
-export { pdfStampBindEncrypt };
+export { busyDialog, pdfStampBindEncrypt, removeFile, runQpdf };

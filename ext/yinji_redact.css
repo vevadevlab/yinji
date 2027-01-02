@@ -1,0 +1,137 @@
+/* ---- 打馬賽克：工具列按鈕、頁面上的框、底部操作列 ---- */
+#pdfstampRedact::before,
+#pdfstampSecondaryRedact::before {
+  mask-image: url(images/pdfstamp-redact.svg);
+}
+
+/* 圖示＋文字，比照「插入頁面」並和它接成一組。工具列放不下時整顆收進「更多」選單，不退成只有圖示。 */
+#pdfstampRedact {
+  aspect-ratio: auto;
+  gap: 4px;
+  padding-inline: 8px;
+
+  > span {
+    width: auto;
+    height: auto;
+    white-space: nowrap;
+  }
+}
+
+@media screen and (forced-colors: none) {
+  #toolbarContainer #toolbarViewer #pdfstampRedact {
+    width: auto;
+    height: 44px;
+    padding-inline: 10px;
+    margin-inline-start: 8px;
+    font-size: 13px;
+    background-color: var(--yj-group);
+    border-radius: 12px 0 0 12px;
+  }
+
+  @media (min-width: 1200px) {
+    #toolbarContainer #toolbarViewer #pdfstampRedact + #pdfstampPhoto {
+      margin-inline-start: 0;
+      border-radius: 0;
+    }
+  }
+}
+
+@media (min-width: 1200px) {
+  #secondaryToolbar #pdfstampSecondaryRedact {
+    display: none;
+  }
+}
+
+@media (max-width: 1199px) {
+  #toolbarContainer #pdfstampRedact {
+    display: none;
+  }
+}
+
+.yj-redactLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.yj-redactBox {
+  position: absolute;
+  outline: 2px solid #0071e3;
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+  }
+
+  button {
+    position: absolute;
+    top: -12px;
+    right: -12px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    font: 16px/1 sans-serif;
+    color: #fff;
+    background: #0071e3;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+}
+
+#pdfstampRedactBar {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  font: 13px/1.5 var(--yj-font, sans-serif);
+  color: var(--main-color);
+  background: light-dark(rgb(255 255 255 / 0.96), rgb(44 44 46 / 0.96));
+  border-radius: 999px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.35);
+
+  &[hidden] {
+    display: none;
+  }
+
+  span:empty {
+    display: none;
+  }
+
+  button {
+    height: 32px;
+    padding: 0 14px;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
+  #pdfstampRedactSave {
+    color: #fff;
+    background: #0071e3;
+    font-weight: 600;
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+  }
+}
+
+#pdfstampConfirmDialog p {
+  margin: 0;
+  white-space: pre-line;
+}

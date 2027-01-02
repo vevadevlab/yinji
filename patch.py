@@ -28,6 +28,349 @@ def replace(path, old, new):
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+def patch_pages(src):
+    """整理頁面：打開 pdf.js 內建的頁面管理（enableMerge 不開：已有「插入頁面」）。"""
+    replace(
+        src / "web/app_options.js",
+        '    "enableSplitMerge",\n    {\n      /** @type {boolean} */\n'
+        '      value: typeof PDFJSDev === "undefined" || PDFJSDev.test("TESTING"),\n',
+        '    "enableSplitMerge",\n    {\n      /** @type {boolean} */\n      value: true,\n',
+    )
+    app = src / "web/app.js"
+    # 本機檔改過頁面後按儲存：走印記的存檔流程（覆寫原檔），不走上游的直接下載。
+    replace(
+        app,
+        "      if (this.pdfThumbnailViewer?.hasStructuralChanges()) {\n",
+        "      if (\n"
+        "        this.pdfThumbnailViewer?.hasStructuralChanges() &&\n"
+        '        !this._downloadUrl.startsWith("file:")\n'
+        "      ) {\n",
+    )
+    replace(
+        app,
+        "  async onSavePages({ data: { pageInfos, copyLevels } }) {\n",
+        "  async onSavePages({ data: { pageInfos, copyLevels } }) {\n"
+        "    if (!(await confirmPages(this.pdfDocument))) {\n"
+        "      return;\n"
+        "    }\n",
+    )
+    replace(
+        app,
+        "        \"Something wrong happened when saving the edited PDF.\\nPlease file a bug.\"\n"
+        "      );\n"
+        "      return;\n"
+        "    }\n"
+        "    this.downloadManager.download(\n",
+        "        \"Something wrong happened when saving the edited PDF.\\nPlease file a bug.\"\n"
+        "      );\n"
+        '      window.alert(chrome.i18n.getMessage("pagesSaveFailed"));\n'
+        "      return;\n"
+        "    }\n"
+        "    this.downloadManager.download(\n",
+    )
+    replace(
+        app,
+        "    this.pdfViewer.onPagesEdited(data);\n",
+        "    this.pdfViewer.onPagesEdited(data);\n    this.setTitle();\n",
+    )
+    # 上游錯誤：被刪頁面上的章仍掛著原頁碼，存檔時落到遞補上來的頁（還原後也跑到別頁）。
+    # 刪除／剪下時把那些頁（連同章）改到不存在的負頁碼，還原或貼上時 updatePageNumber 會搬回來。
+    viewer = src / "web/pdf_viewer.js"
+    replace(
+        viewer,
+        "    this.#annotationEditorUIManager?.startUpdatePages();\n\n"
+        "    for (let i = 1, ii = pagesMapper.pagesNumber; i <= ii; i++) {\n",
+        "    this.#annotationEditorUIManager?.startUpdatePages();\n"
+        '    if (isCut || type === "delete") {\n'
+        "      for (const pageNumber of pageNumbers) {\n"
+        "        this._yjRemovedId = (this._yjRemovedId ?? 0) - 1;\n"
+        "        prevPages[pageNumber - 1].updatePageNumber(this._yjRemovedId);\n"
+        "      }\n"
+        "    }\n\n"
+        "    for (let i = 1, ii = pagesMapper.pagesNumber; i <= ii; i++) {\n",
+    )
+    # 單頁捲動模式下還原也要改回頁碼（上游只在其他模式做）。
+    replace(
+        viewer,
+        "      if (viewerElement) {\n"
+        "        this.#annotationEditorUIManager?.startUpdatePages();\n"
+        "        const fragment = document.createDocumentFragment();\n"
+        "        for (let i = 0, ii = this.#savedPageViews.length; i < ii; i++) {\n"
+        "          const page = this.#savedPageViews[i];\n"
+        "          page.updatePageNumber(i + 1);\n"
+        "          fragment.append(page.div);\n"
+        "        }\n"
+        "        viewerElement.replaceChildren(fragment);\n"
+        "        this.#annotationEditorUIManager?.endUpdatePages();\n"
+        "      }\n",
+        "      this.#annotationEditorUIManager?.startUpdatePages();\n"
+        "      const fragment = document.createDocumentFragment();\n"
+        "      for (let i = 0, ii = this.#savedPageViews.length; i < ii; i++) {\n"
+        "        const page = this.#savedPageViews[i];\n"
+        "        page.updatePageNumber(i + 1);\n"
+        "        fragment.append(page.div);\n"
+        "      }\n"
+        "      viewerElement?.replaceChildren(fragment);\n"
+        "      this.#annotationEditorUIManager?.endUpdatePages();\n",
+    )
+    # 拆出去的頁不帶整份文件的附檔。
+    replace(
+        app,
+        "    eventBus.on(\"saveextractedpages\", this.onSavePages.bind(this), opts);\n",
+        "    eventBus.on(\n"
+        '      "saveextractedpages",\n'
+        "      ({ data }) => {\n"
+        "        for (const info of data.pageInfos) {\n"
+        "          info.yjNoAttachments = true;\n"
+        "        }\n"
+        "        this.onSavePages({ data });\n"
+        "      },\n"
+        "      opts\n"
+        "    );\n",
+    )
+
+
+def patch_page_forms(src):
+    """上游錯誤：改過頁面後的寫出（ExtractPages）不理會填進表單的值。先用 SaveDocument 把值寫進原文件，再拿結果去重排。"""
+    worker = src / "src/core/worker.js"
+    replace(worker, "  AbortException,\n  assert,\n", "  AbortException,\n  AnnotationEditorPrefix,\n  assert,\n")
+    replace(
+        worker,
+        '    handler.on(\n      "SaveDocument",\n      async function ({\n',
+        "    const yjSaveDocument = async function ({\n",
+    )
+    replace(
+        worker,
+        "          xref.resetNewTemporaryRef();\n        });\n      }\n    );\n",
+        "          xref.resetNewTemporaryRef();\n        });\n      };\n"
+        '    handler.on("SaveDocument", yjSaveDocument);\n',
+    )
+    replace(
+        worker,
+        "        let managers = null,\n          newDocumentId = 0;\n        for (const pageInfo of pageInfos) {\n",
+        "        let managers = null,\n          newDocumentId = 0;\n"
+        "        let primaryDocument = pdfManager.pdfDocument;\n"
+        "        const values = new Map(\n"
+        "          [...(annotationStorage ?? [])].filter(\n"
+        "            ([key]) => !key.startsWith(AnnotationEditorPrefix)\n"
+        "          )\n"
+        "        );\n"
+        "        if (values.size && pageInfos.some(info => info.document === null)) {\n"
+        "          const manager = new LocalPdfManager({\n"
+        "            source: await yjSaveDocument({\n"
+        "              isPureXfa: false,\n"
+        "              numPages: primaryDocument.numPages,\n"
+        "              annotationStorage: values,\n"
+        "            }),\n"
+        "            docId: `${docId}_extractPages_${newDocumentId++}`,\n"
+        "            handler,\n"
+        "            password: pdfManager.password,\n"
+        "            evaluatorOptions: Object.assign({}, pdfManager.evaluatorOptions),\n"
+        "          });\n"
+        "          managers = [manager];\n"
+        "          await manager.requestLoadedStream();\n"
+        "          await manager.initDocument(false);\n"
+        "          primaryDocument = manager.pdfDocument;\n"
+        "        }\n"
+        "        for (const pageInfo of pageInfos) {\n",
+    )
+    replace(
+        worker,
+        "            pageInfo.document = pdfManager.pdfDocument;\n",
+        "            pageInfo.document = primaryDocument;\n",
+    )
+    replace(
+        worker,
+        "            annotationStorage,\n            pdfManager.pdfDocument,\n            handler,\n",
+        "            annotationStorage,\n            primaryDocument,\n            handler,\n",
+    )
+
+
+def patch_layers(src):
+    """上游錯誤：改過頁面的寫出丟掉圖層設定（OCProperties），原本隱藏的內容會顯示出來。各來源的圖層一併帶到新檔。"""
+    editor = src / "src/core/editor/pdf_editor.js"
+    replace(
+        editor,
+        "    await this.#collectEmbeddedFiles(allDocumentData);\n\n    return this.writePDF();\n",
+        "    await this.#collectEmbeddedFiles(allDocumentData);\n"
+        "    await this.#yjCollectLayers(allDocumentData);\n\n"
+        "    return this.writePDF();\n",
+    )
+    method = (HERE / "ext/yinji_layers.js").read_text(encoding="utf-8")
+    replace(
+        editor,
+        "  /**\n   * Collect the document data.\n",
+        method + "\n  /**\n   * Collect the document data.\n",
+    )
+
+
+def patch_prune(src):
+    """上游缺陷：改過頁面的寫出把被刪頁的內容（文章串、共用資源表、頁面參照）一併帶進新檔。"""
+    shutil.copy(HERE / "ext/yinji_prune.js", src / "src/core/editor/yinji_prune.js")
+    editor = src / "src/core/editor/pdf_editor.js"
+    replace(
+        editor,
+        'import { StringStream } from "../stream.js";\n',
+        'import { StringStream } from "../stream.js";\n'
+        'import { PAGE_KEYS, pruneDocument, withResources } from "./yinji_prune.js";\n',
+    )
+    replace(
+        editor,
+        "    this.#setPostponedRefCopies(allDocumentData);\n",
+        "    this.#setPostponedRefCopies(allDocumentData);\n"
+        "    for (const documentData of allDocumentData) {\n"
+        "      await pruneDocument(\n"
+        "        documentData,\n"
+        "        this.oldPages.filter(p => p?.documentData === documentData)\n"
+        "      );\n"
+        "    }\n",
+    )
+    replace(
+        editor,
+        "      const existingRef = oldRefMapping.get(obj);\n",
+        "      if (this.currentDocument.yjForbidden?.has(obj.toString())) {\n"
+        "        return null;\n"
+        "      }\n"
+        "      const existingRef = oldRefMapping.get(obj);\n",
+    )
+    replace(
+        editor,
+        "      obj = await xref.fetchAsync(oldRef);\n      const mappedRef",
+        "      obj = withResources(\n"
+        "        await xref.fetchAsync(oldRef),\n"
+        "        this.currentDocument.yjResources?.get(oldRef.toString())\n"
+        "      );\n"
+        "      const mappedRef",
+    )
+    replace(
+        editor,
+        "      for (const [key, rawObj] of dict.getRawEntries()) {\n        const postponedActions =\n",
+        "      for (const [key, rawObj] of dict.getRawEntries()) {\n"
+        "        if (key === \"PieceInfo\" && this.currentDocument.yjForbidden) {\n"
+        "          dict.delete(key);\n"
+        "          continue;\n"
+        "        }\n"
+        "        const postponedActions =\n",
+    )
+    replace(
+        editor,
+        "    const lastRef = this.newRefCount;\n    await this.#collectDependencies(pageDict, false, xref);\n",
+        "    if (documentData.yjForbidden) {\n"
+        "      for (const key of [...pageDict.getKeys()]) {\n"
+        "        if (!PAGE_KEYS.has(key)) {\n"
+        "          pageDict.delete(key);\n"
+        "        }\n"
+        "      }\n"
+        "    }\n"
+        "    const lastRef = this.newRefCount;\n"
+        "    await this.#collectDependencies(pageDict, false, xref);\n",
+    )
+    replace(
+        editor,
+        "      await this.#collectDependencies(resources, true, xref)\n",
+        "      await this.#collectDependencies(\n"
+        "        documentData.yjPageResources?.get(page) ?? resources,\n"
+        "        true,\n"
+        "        xref\n"
+        "      )\n",
+    )
+
+
+def patch_redact(src):
+    """「遮蔽」按鈕與流程。"""
+    # 遮蔽重畫表單欄位（storage 帶 yjSans）：一律用系統無襯線字（和檢視器的輸入框一樣，中文也畫得出），字級照欄位設定。
+    annotation = src / "src/core/annotation.js"
+    replace(
+        annotation,
+        "    if (encodingError && this._isOffscreenCanvasSupported) {\n",
+        "    if ((encodingError || storageEntry?.yjSans) && this._isOffscreenCanvasSupported) {\n",
+    )
+    replace(
+        annotation,
+        "      this.data.defaultAppearanceData.fontSize = 0;\n",
+        "      this.data.defaultAppearanceData.fontSize = storageEntry?.yjSans\n"
+        "        ? savedDefaultAppearance.fontSize\n"
+        "        : 0;\n",
+    )
+    # 指定字級時上游沿用原本的 DA 字串（指著原字型），要換成替代字型。
+    replace(
+        annotation,
+        "      this.data.defaultAppearanceData.fontName = fontName;\n",
+        "      this.data.defaultAppearanceData.fontName = fontName;\n"
+        "      if (this.data.defaultAppearanceData.fontSize) {\n"
+        "        this._defaultAppearance = createDefaultAppearance(\n"
+        "          this.data.defaultAppearanceData\n"
+        "        );\n"
+        "      }\n",
+    )
+    shutil.copy(HERE / "ext/yinji_redact.js", src / "web/yinji_redact.js")
+    shutil.copy(HERE / "ext/yinji_same.js", src / "web/yinji_same.js")
+    # 上游的可編輯下拉：自填值不在選項內時顯示空白，遮蔽輸出卻要畫它（照畫面重畫），先讓畫面看得到。
+    replace(
+        src / "src/display/annotation_layer.js",
+        '      noneOptionElement.setAttribute("selected", true);\n',
+        '      noneOptionElement.setAttribute("selected", true);\n'
+        "      const custom = [storedData.value].flat()[0];\n"
+        "      if (custom?.trim?.()) {\n"
+        "        fixDisplayValue(noneOptionElement, custom);\n"
+        "      }\n",
+    )
+    shutil.copy(HERE / "assets/pdfstamp-redact.svg", src / "web/images/pdfstamp-redact.svg")
+    css = src / "web/viewer.css"
+    css.write_text(css.read_text(encoding="utf-8") + "\n" + (HERE / "ext/yinji_redact.css").read_text(encoding="utf-8"),
+                   encoding="utf-8")
+    replace(
+        src / "web/viewer.html",
+        '                <button id="pdfstampPhoto" class="toolbarButton" type="button" tabindex="0">\n',
+        '                <button id="pdfstampRedact" class="toolbarButton" type="button" tabindex="0" aria-pressed="false">\n'
+        "                  <span></span>\n"
+        "                </button>\n"
+        '                <button id="pdfstampPhoto" class="toolbarButton" type="button" tabindex="0">\n',
+    )
+    replace(
+        src / "web/viewer.html",
+        '                    <div id="secondaryToolbarButtonContainer" class="menuContainer">\n',
+        '                    <div id="secondaryToolbarButtonContainer" class="menuContainer">\n'
+        '                      <button id="pdfstampSecondaryRedact" class="toolbarButton labeled" type="button" tabindex="0">\n'
+        "                        <span></span>\n"
+        "                      </button>\n",
+    )
+    app = src / "web/app.js"
+    replace(
+        app,
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n',
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n'
+        'import { pdfStampBindRedact } from "./yinji_redact.js";\n',
+    )
+    replace(app, "    this.bindEvents();\n", "    this.bindEvents();\n    pdfStampBindRedact(this);\n")
+
+
+def patch_shrink(src):
+    """「縮小檔案」：只放在「更多」選單（工具列已經排滿）。"""
+    shutil.copy(HERE / "ext/yinji_shrink.js", src / "web/yinji_shrink.js")
+    shutil.copy(HERE / "assets/pdfstamp-shrink.svg", src / "web/images/pdfstamp-shrink.svg")
+    css = src / "web/viewer.css"
+    css.write_text(css.read_text(encoding="utf-8")
+                   + "\n#pdfstampSecondaryShrink::before {\n  mask-image: url(images/pdfstamp-shrink.svg);\n}\n",
+                   encoding="utf-8")
+    replace(
+        src / "web/viewer.html",
+        '                      <button id="pdfstampSecondaryRedact" class="toolbarButton labeled" type="button" tabindex="0">\n',
+        '                      <button id="pdfstampSecondaryShrink" class="toolbarButton labeled" type="button" tabindex="0">\n'
+        "                        <span></span>\n"
+        "                      </button>\n"
+        '                      <button id="pdfstampSecondaryRedact" class="toolbarButton labeled" type="button" tabindex="0">\n',
+    )
+    app = src / "web/app.js"
+    replace(
+        app,
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n',
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n'
+        'import { pdfStampBindShrink } from "./yinji_shrink.js";\n',
+    )
+    replace(app, "    this.bindEvents();\n", "    this.bindEvents();\n    pdfStampBindShrink(this);\n")
+
+
 def patch_signature(src):
     """簽章清單裡的圖片章保留原色（打字與手繪不動）。"""
     shutil.copy(HERE / "ext/pdfstamp_signature.js", src / "web/pdfstamp_signature.js")
@@ -579,6 +922,13 @@ NO_UPLOAD_FTL = {
     "pdfjs-views-manager-waiting-for-file": {
         "en-US": "Loading file\u2026", "zh-TW": "正在載入檔案…", "ja": "ファイルを読み込んでいます..."},
 }
+# 整理頁面打開後看得到的上游字串：台灣用語是「選取」。
+ZH_TW_SELECT = {
+    "    .title = 選擇第 { $page } 頁": "    .title = 選取第 { $page } 頁",
+    "-action-label = 已選擇 { $count } 頁": "-action-label = 已選取 { $count } 頁",
+    "none-action-label = 選擇頁面": "none-action-label = 選取頁面",
+    "export-selected-button-label = 匯出選擇項目…": "export-selected-button-label = 匯出選取的頁面…",
+}
 NO_UPLOAD_WORDS = re.compile(r"上傳|upload|アップロード", re.I)
 
 
@@ -593,6 +943,8 @@ def patch_no_upload(src):
             if count != 1:
                 sys.exit(f"patch 失敗：{path} 的 {fid} 符合 {count} 次")
         path.write_text(text, encoding="utf-8")
+    for old, new in ZH_TW_SELECT.items():
+        replace(src / "l10n/zh-TW/viewer.ftl", old, new)
     # 日文「ページのサイズに合わせる」寬度約為其他選項兩倍，工具列縮放選單放不下：改短。
     path = src / "l10n/ja/viewer.ftl"
     replace(path, "pdfjs-page-scale-fit = ページのサイズに合わせる\n", "pdfjs-page-scale-fit = ページ全体\n")
@@ -744,7 +1096,8 @@ def patch_untrusted_insert(src):
         editor,
         "      const documentData = new DocumentData(document);\n",
         "      const documentData = new DocumentData(document);\n"
-        "      documentData.yjUntrusted = !!pageInfo.yjUntrusted;\n",
+        "      documentData.yjUntrusted = !!pageInfo.yjUntrusted;\n"
+        "      documentData.yjNoAttachments = !!pageInfo.yjNoAttachments;\n",
     )
     # 所有要複製的字典與串流字典都經過這裡；先拿掉再往下走。
     replace(
@@ -771,7 +1124,7 @@ def patch_untrusted_insert(src):
         "            }\n"
         "          }\n",
     )
-    # 書籤的動作、欄位計算順序、文件附檔。
+    # 書籤的動作、欄位計算順序、文件附檔（匯出選取頁不帶附檔）。
     replace(
         editor,
         "    if (actionDict instanceof Dict) {\n"
@@ -792,7 +1145,11 @@ def patch_untrusted_insert(src):
     replace(
         editor,
         "      if (!docEmbeddedFiles?.size) {\n",
-        "      if (!docEmbeddedFiles?.size || documentData.yjUntrusted) {\n",
+        "      if (\n"
+        "        !docEmbeddedFiles?.size ||\n"
+        "        documentData.yjUntrusted ||\n"
+        "        documentData.yjNoAttachments\n"
+        "      ) {\n",
     )
 
 
@@ -1042,7 +1399,8 @@ def main():
         app,
         'import { PasswordPrompt } from "./password_prompt.js";\n',
         'import { PasswordPrompt } from "./password_prompt.js";\n'
-        'import { pdfStampSave } from "./pdfstamp_save.js";\n',
+        'import { pdfStampSave } from "./pdfstamp_save.js";\n'
+        'import { confirmPages, pagesKey } from "./pdfstamp_save.js";\n',
     )
     replace(
         app,
@@ -1063,7 +1421,8 @@ def main():
         "await (this.pdfDocument?.annotationStorage.size > 0\n",
         "await (this.pdfDocument?.annotationStorage.size > 0 ||\n"
         "        this._pdfStampSavedHash !== undefined ||\n"
-        '        (this._mergedDocumentNeedsSaving && this._downloadUrl.startsWith("file:"))\n',
+        '        (this._mergedDocumentNeedsSaving && this._downloadUrl.startsWith("file:")) ||\n'
+        '        (this.pdfThumbnailViewer?.hasStructuralChanges() && this._downloadUrl.startsWith("file:"))\n',
     )
     # 擴充版沒有 resetModified 的效果，改比對存檔當下的內容雜湊。
     replace(
@@ -1074,7 +1433,7 @@ def main():
         "      const { hash } = this.pdfDocument.annotationStorage.serializable;\n"
         "      return (\n"
         "        hash !== this._pdfStampSavedHash ||\n"
-        "        !!this.pdfThumbnailViewer?.hasStructuralChanges()\n"
+        "        pagesKey(this.pdfDocument) !== (this._yjSavedPages ?? \"\")\n"
         "      );\n"
         "    }\n"
         "    return (\n",
@@ -1085,6 +1444,7 @@ def main():
         "    this._hasAnnotationEditors = false;\n",
         "    this._saveInProgress = false;\n"
         "    delete this._pdfStampSavedHash;\n"
+        "    delete this._yjSavedPages;\n"
         "    this._hasAnnotationEditors = false;\n",
     )
     shutil.copy(HERE / "ext/pdfstamp_save.js", src / "web/pdfstamp_save.js")
@@ -1105,10 +1465,16 @@ def main():
         '    title: "Default zoom delay",\n',
         "",
     )
+    patch_pages(src)
+    patch_page_forms(src)
+    patch_layers(src)
+    patch_prune(src)
     patch_signature(src)
     patch_signature_storage(src)
     patch_menus(src)
     patch_photo(src)
+    patch_redact(src)
+    patch_shrink(src)
     patch_cjk_appearance(src)
     patch_untrusted_insert(src)
     patch_theme(src)

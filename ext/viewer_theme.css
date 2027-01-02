@@ -402,6 +402,10 @@
     /* 上游的目前頁外框是 6px 的青色光暈：改成 2px 強調色細框。 */
     --image-border-width: 2px;
     --image-current-border-color: var(--yj-primary);
+    --image-current-page-number-fg: #fff;
+    /* 頁面管理的標題列、核取方塊：跟面板同一套材質與強調色。 */
+    --header-bg: transparent;
+    --indicator-color: var(--yj-primary);
 
     .thumbnailImageContainer {
       border-radius: 8px;
@@ -670,7 +674,8 @@
 
   /* ---- 密碼（開啟檔案）與加密對話框：鎖頭、欄位標籤、欄位下方的錯誤、單一藍色主按鈕 ---- */
   #passwordDialog,
-  #pdfstampPasswordDialog {
+  #pdfstampPasswordDialog,
+  #pdfstampConfirmDialog {
     box-sizing: border-box;
     width: min(400px, 92vw);
     max-width: none;
@@ -747,7 +752,7 @@
       }
     }
 
-    :is(#passwordSubmit, #pdfstampPromptOk) {
+    :is(#passwordSubmit, #pdfstampPromptOk, #pdfstampConfirmOk) {
       color: #fff;
       background: var(--yj-primary);
       font-weight: 600;
@@ -800,7 +805,8 @@
   }
 
   #passwordDialog .buttonRow,
-  #pdfstampPasswordDialog .yj-actions {
+  #pdfstampPasswordDialog .yj-actions,
+  #pdfstampConfirmDialog .yj-actions {
     display: flex;
     flex-direction: column;
     gap: 4px;

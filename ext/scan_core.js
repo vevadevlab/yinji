@@ -341,6 +341,11 @@ export function flatten(img) {
 
 // 單頁 PDF，JPEG 原樣嵌入（DCTDecode）。
 export function toPdf(jpeg, pxWidth, pxHeight, page) {
+  return toPdfPages([{ jpeg, width: pxWidth, height: pxHeight, size: page }]);
+}
+
+// 多頁版：每頁一張圖。images：[{ jpeg, width, height（像素）, size: [pt, pt] }]。
+export function toPdfPages(images) {
   const encoder = new TextEncoder();
   const parts = [];
   const offsets = [];
@@ -361,22 +366,27 @@ export function toPdf(jpeg, pxWidth, pxHeight, page) {
     put("endobj\n");
   };
   const f = value => value.toFixed(2);
-  const [x, y, w, h] = place(pxWidth, pxHeight, page);
-  const content = encoder.encode(`q ${f(w)} 0 0 ${f(h)} ${f(x)} ${f(y)} cm /I Do Q`);
   put("%PDF-1.5\n%");
   put(new Uint8Array([0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
   object(1, "<</Type/Catalog/Pages 2 0 R>>");
-  object(2, "<</Type/Pages/Kids[3 0 R]/Count 1>>");
-  object(3, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${f(page[0])} ${f(page[1])}]/Resources<</XObject<</I 5 0 R>>>>/Contents 4 0 R>>`);
-  object(4, `<</Length ${content.length}>>`, content);
-  object(
-    5,
-    `<</Type/XObject/Subtype/Image/Width ${pxWidth}/Height ${pxHeight}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpeg.length}>>`,
-    jpeg
-  );
+  // 每頁三個物件：頁面、內容串流、圖片。
+  object(2, `<</Type/Pages/Kids[${images.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}]/Count ${images.length}>>`);
+  images.forEach(({ jpeg, width, height, size }, i) => {
+    const number = 3 + i * 3;
+    const [x, y, w, h] = place(width, height, size);
+    const content = encoder.encode(`q ${f(w)} 0 0 ${f(h)} ${f(x)} ${f(y)} cm /I Do Q`);
+    object(number, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${f(size[0])} ${f(size[1])}]/Resources<</XObject<</I ${number + 2} 0 R>>>>/Contents ${number + 1} 0 R>>`);
+    object(number + 1, `<</Length ${content.length}>>`, content);
+    object(
+      number + 2,
+      `<</Type/XObject/Subtype/Image/Width ${width}/Height ${height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpeg.length}>>`,
+      jpeg
+    );
+  });
+  const count = 3 + images.length * 3;
   const xref = length;
-  const entries = [1, 2, 3, 4, 5].map(i => `${String(offsets[i]).padStart(10, "0")} 00000 n \n`).join("");
-  put(`xref\n0 6\n0000000000 65535 f \n${entries}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
+  const entries = offsets.slice(1).map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  put(`xref\n0 ${count}\n0000000000 65535 f \n${entries}trailer\n<</Size ${count}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
   const data = new Uint8Array(length);
   let offset = 0;
   for (const part of parts) {

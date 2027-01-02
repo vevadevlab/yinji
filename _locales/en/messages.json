@@ -3,7 +3,7 @@
   "message": "Yinji: PDF Stamp, Sign & Encrypt"
  },
  "appDescription": {
-  "message": "Stamp or sign PDFs in your browser, turn paper photos into PDF pages, and save an AES-256 encrypted, print-only copy. No uploads."
+  "message": "Stamp, sign, organize or shrink PDFs, mosaic private data, add paper photos, save AES-256 encrypted print-only copies. No uploads."
  },
  "optionsTitle": {
   "message": "Yinji options"
@@ -292,6 +292,84 @@
  },
  "photoEncrypted": {
   "message": "This PDF is encrypted, so pages can’t be inserted (merging would remove the encryption)."
+ },
+ "pagesSaveFailed": {
+  "message": "Couldn’t save the pages. Reload the page and try again."
+ },
+ "pagesSigned": {
+  "message": "This PDF has a digital signature. Changing its pages will invalidate it. Continue?"
+ },
+ "redactButton": {
+  "message": "Mosaic"
+ },
+ "redactHint": {
+  "message": "Drag on a page to box what to cover with mosaic"
+ },
+ "redactSave": {
+  "message": "Save mosaic copy"
+ },
+ "redactRemove": {
+  "message": "Remove this box"
+ },
+ "redactSuffix": {
+  "message": "-mosaic"
+ },
+ "redactConfirm": {
+  "message": "Every page of the document will be redrawn as an image, so text can no longer be selected or searched, and saved as a new file. Bookmarks, attachments, links and document properties are not kept. Anything you haven’t boxed stays visible, so check every page."
+ },
+ "redactSigned": {
+  "message": "This PDF has a digital signature. Adding a mosaic will invalidate the signature."
+ },
+ "redactEncrypted": {
+  "message": "This PDF is encrypted, so a mosaic can’t be added."
+ },
+ "redactUnsupported": {
+  "message": "A mosaic can’t be added to this PDF. No file was written."
+ },
+ "redactFields": {
+  "message": "The form fields in this PDF can’t be redrawn the way they appear on screen. No file was written."
+ },
+ "shrinkButton": {
+  "message": "Reduce file size"
+ },
+ "shrinkSuffix": {
+  "message": "-smaller"
+ },
+ "shrinkResult": {
+  "message": "The file can go from $1 to $2. Image quality drops slightly; the original is not changed."
+ },
+ "shrinkSave": {
+  "message": "Save smaller copy"
+ },
+ "shrinkNoGain": {
+  "message": "This file can’t be made smaller. No file was written."
+ },
+ "shrinkSigned": {
+  "message": "This PDF has a digital signature. Reducing its size will invalidate the signature. Continue?"
+ },
+ "shrinkEncrypted": {
+  "message": "This PDF is encrypted, so its size can’t be reduced."
+ },
+ "shrinkMismatch": {
+  "message": "The smaller file would not match what you see (the file may be damaged), so nothing was saved."
+ },
+ "shrinkFailed": {
+  "message": "Couldn’t reduce the file size. No file was written."
+ },
+ "redactHidden": {
+  "message": "The mosaic did not fully cover the boxed areas. No file was written."
+ },
+ "redactTextElsewhere": {
+  "message": "The boxed text also appears on these pages: $1. Anything you haven’t boxed won’t get a mosaic."
+ },
+ "redactFailed": {
+  "message": "Couldn’t add the mosaic. No file was written."
+ },
+ "redactSameName": {
+  "message": "Save under a different name. The original wasn’t changed."
+ },
+ "redactLeftover": {
+  "message": "The browser couldn’t delete the empty file “$1” it created. Please delete it yourself."
  },
  "photoSigned": {
   "message": "This PDF has a digital signature. Inserting pages will invalidate it. Continue?"
